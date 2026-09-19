@@ -2,6 +2,7 @@
 //! and the model. See ARCHITECTURE.md for the full scope; this crate
 //! currently implements the MCP client + upstream federation slice of it.
 
+pub mod artifact;
 pub mod client;
 pub mod federation;
 pub mod hcom;
