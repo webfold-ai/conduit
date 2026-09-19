@@ -223,11 +223,13 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 /// Process-global lock for tests that touch `HCOM_LEDGER`. The env var is
 /// process-global, so concurrent tests each setting it to a different path
-/// race — this serializes them at the test boundary.
-#[cfg(test)]
+/// race — this serializes them at the test boundary. Not `#[cfg(test)]`:
+/// this is a plain mutex guard with no test-only dependencies, and a
+/// downstream crate's own tests need to call it too — a `#[cfg(test)]` item
+/// in this crate would not exist when conduit is compiled as a normal
+/// (non-test) dependency of that crate.
 pub static HCOM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[cfg(test)]
 pub fn hcom_test_lock() -> std::sync::MutexGuard<'static, ()> {
     HCOM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
