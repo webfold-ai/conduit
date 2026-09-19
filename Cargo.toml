@@ -1,0 +1,18 @@
+[package]
+name = "conduit"
+version = "0.1.0"
+edition = "2021"
+description = "MCP client + upstream tool-server federation — resource/context aggregation middleware between agent runtimes and the model"
+
+[lib]
+name = "conduit"
+path = "src/lib.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hashtrinity = { git = "https://github.com/Ptyktos/fold", package = "hashtrinity", features = ["derive"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
