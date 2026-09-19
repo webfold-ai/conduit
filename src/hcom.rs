@@ -259,6 +259,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ledger);
     }
 
+    /// Ported from syndesi's session.rs regression suite ("Defect A"): a task
+    /// whose body is not parseable JSON must surface a diagnostic rather than
+    /// vanish silently. The original repro was a `fleet_continue` payload
+    /// that never reappeared in `hcom_tasks_pending()` because the id lookup
+    /// returned `None` and the `filter_map` dropped it without trace.
+    #[test]
+    fn unparseable_task_body_is_not_silently_dropped() {
+        let _guard = hcom_test_lock();
+        let ledger = std::env::temp_dir().join(format!("conduit-hcom-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ledger);
+        std::env::set_var("HCOM_LEDGER", &ledger);
+
+        let bad_body = "this is not json at all";
+        append_hcom_event("fleet", "test", "task", bad_body);
+
+        let pending = hcom_tasks_pending();
+        assert_eq!(
+            pending.len(),
+            1,
+            "malformed task must surface, not vanish: {pending:?}"
+        );
+        assert!(
+            pending[0].id.starts_with("unparseable-"),
+            "missing id surfaces under a stub id so dedup is still possible: got `{}`",
+            pending[0].id
+        );
+        assert_eq!(pending[0].target, "");
+        assert_eq!(pending[0].msg, "");
+
+        std::env::remove_var("HCOM_LEDGER");
+        let _ = std::fs::remove_dir_all(&ledger);
+    }
+
+    /// Adapted from syndesi's session.rs regression suite ("Defect A", second
+    /// arm). The original defect: syndesi's old hand-rolled field-by-field
+    /// string scanner (not a real JSON parser) mistook an escaped quote
+    /// inside `msg` for the string's closing quote, truncating it. Using a
+    /// real JSON parser here makes that whole bug class structurally
+    /// impossible — a msg containing an escaped quote just round-trips
+    /// correctly, in full, rather than needing an empty-string fallback.
+    #[test]
+    fn msg_with_an_escaped_quote_round_trips_in_full() {
+        let _guard = hcom_test_lock();
+        let ledger =
+            std::env::temp_dir().join(format!("conduit-hcom-partial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ledger);
+        std::env::set_var("HCOM_LEDGER", &ledger);
+
+        let msg = r#"starts "ok" here"#;
+        let id = hcom_task_add("test", "opencode", msg);
+
+        let pending = hcom_tasks_pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, id);
+        assert_eq!(pending[0].target, "opencode");
+        assert_eq!(
+            pending[0].msg, msg,
+            "escaped quote must survive the round trip intact"
+        );
+
+        std::env::remove_var("HCOM_LEDGER");
+        let _ = std::fs::remove_dir_all(&ledger);
+    }
+
     #[test]
     fn append_and_replay_roundtrips_a_plain_event() {
         let _guard = hcom_test_lock();
