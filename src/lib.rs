@@ -4,3 +4,4 @@
 
 pub mod client;
 pub mod federation;
+pub mod hcom;
