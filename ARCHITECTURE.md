@@ -1,10 +1,24 @@
 # conduit (working name — rename before this ships)
 
 Status: **MCP client + federation** and **hcom** both landed and wired into
-syndesi. **Artifact server landed** in conduit, **not yet wired** — syndesi's
-`src/artifact.rs` still has its own copy. This document exists to pin down
+syndesi. **Artifact server landed**, wired into **ai-gateway**
+(`Ptyktos/ai-gateway#1`, merged) as new axum routes. **Not yet wired into
+syndesi** — see the open blocker below. This document exists to pin down
 scope before any extraction starts, after several false starts in the same
 conversation that moved code before the shape was settled.
+
+## Open blocker: syndesi's main is currently unbuildable
+
+`Ptyktos/syndesi`'s `origin/main` (as of `a614f2b`, the just-merged Telos
+Phase 1 PR) cannot build at all — lib or bin — because `telos-client`
+(`github.com/Ptyktos/telos`, an unconditional dependency added in that PR)
+pulls in a broken transitive `bedrock` fork (`github.com/Ptyktos/bedrock` —
+a different source than syndesi's own pinned fold-monorepo `bedrock`):
+298 compile errors, missing `tokio`/`rustls` in scope, looks like an
+incomplete extraction. This is unrelated to conduit and blocks verifying
+`Ptyktos/syndesi` branch `feat/conduit-artifact-wiring` (pushed, not
+merged — see that branch's commit message for the full note). Fix the
+telos-client/bedrock break first, then merge that branch.
 
 ## What this is
 
@@ -38,7 +52,7 @@ than owning memory storage itself.
 | Piece | From | Current state |
 |---|---|---|
 | MCP client + upstream federation | `syndesi/src/mcp.rs` (`mod core`, `Upstream`/`spawn_upstreams`/`build_catalog`) | **Landed and wired.** `src/client.rs` (`McpStdioClient`, rewritten against `serde_json` instead of syndesi's hand-rolled `meta::json`, so this crate has zero syndesi dependency) + `src/federation.rs` (`McpConfig`/`Upstream`/`spawn_upstreams`/`build_catalog`/`call_federated`). syndesi's `mcp.rs`/`meta.rs` now import these instead of defining their own copies (`Ptyktos/syndesi#14`, merged `7c74529`). The native-tool-serving / Gate-Guardrail-wired half of `mcp.rs` stays in syndesi. |
-| Artifact server | `syndesi/src/artifact.rs` (1,286 lines) | **Landed** (`src/artifact.rs`), **not yet wired** into syndesi. Capabilities, projects, staged uploads, immutable versions, review/raw links, comment threads — all on `bedrock::sangdb`'s `Lorelake`. It had almost no syndesi coupling: `crate::session::append_hcom_event` → `crate::hcom::append_hcom_event` (lives alongside hcom now) and a test-only env-lock helper, given its own small local lock rather than sharing hcom's (different env vars, no reason to entangle). syndesi's `web_router.rs` (its HTTP routing layer, ~15 call sites) and `mcp.rs` (`is_artifact_tool`/`tool_is_read`/`call_json`) are the real callers that need repointing when this gets wired. |
+| Artifact server | `syndesi/src/artifact.rs` (1,286 lines) | **Landed** (`src/artifact.rs`). Capabilities, projects, staged uploads, immutable versions, review/raw links, comment threads — all on `bedrock::sangdb`'s `Lorelake`. It had almost no syndesi coupling: `crate::session::append_hcom_event` → `crate::hcom::append_hcom_event` (lives alongside hcom now) and a test-only env-lock helper, given its own small local lock rather than sharing hcom's (different env vars, no reason to entangle). **Wired into ai-gateway** as new axum routes (`Ptyktos/ai-gateway#1`, merged) — deliberately *not* mounted under `/api/v1` there (that's a pipeline-forwarding catch-all in that codebase; would panic on the route overlap). **syndesi wiring pushed but not merged** — blocked on the unrelated main-is-unbuildable issue above; `web_router.rs` (~15 call sites) and `mcp.rs` (`is_artifact_tool`/`tool_is_read`/`call_json`) need zero changes since the replacement is a `pub use conduit::artifact::*` re-export. |
 | hcom | `syndesi/src/session.rs` (task queue, event ledger, session-linking: `hcom_task_add/_pending/_done/_result`, `append_hcom_event`/`replay_hcom`) | **Landed and wired** (`src/hcom.rs`; `Ptyktos/syndesi#15`, merged `074f0f7`). Correction from the earlier cut-line research: storage is **not** a standalone `sangdb` crate — it's `bedrock::sangdb::{Lorelake, Note}`. Depended on via `bedrock`'s `native` feature only (`default-features = false`), which does **not** pull in `serve` (modelfold, 900+ files) or `textfold` — confirmed against `bedrock`'s own `Cargo.toml` feature comments and syndesi's own manifest, which documents this exact split. session.rs now re-exports `conduit::hcom::*`, so all ~20 existing call sites resolve unchanged with zero edits. Not ported: `migrate_legacy_kvlog` (one-time ingestion of syndesi's pre-2026-08-05 `hcom.kvlog` file — a caller runs that itself, once, before switching to this module). Stays in syndesi: `main.rs`/`web_router.rs`'s wire-line→web-event decoder. |
 
 ## What's new here (nothing exists yet — greenfield, informed by)
@@ -75,6 +89,7 @@ than owning memory storage itself.
 1. ~~Wire syndesi's `mcp.rs` to depend on this crate~~ — done.
 2. ~~Move hcom's primitives into `conduit::hcom` and wire syndesi's
    `session.rs`~~ — done.
-3. ~~Move the artifact server into conduit~~ — done. Wire syndesi's
-   `web_router.rs` (~15 call sites) and `mcp.rs` (`is_artifact_tool`/
-   `tool_is_read`/`call_json`) to it, deleting `syndesi/src/artifact.rs`.
+3. ~~Move the artifact server into conduit~~ — done.
+   ~~Wire it into ai-gateway~~ — done.
+   Wire it into syndesi — pushed (`feat/conduit-artifact-wiring`), blocked
+   on the telos-client/bedrock break above.
