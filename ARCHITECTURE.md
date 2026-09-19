@@ -1,8 +1,7 @@
 # conduit (working name — rename before this ships)
 
-Status: **MCP client + federation landed and wired into syndesi.** **hcom
-landed** (`src/hcom.rs`), not yet wired — syndesi's `session.rs` still has its
-own copy. Artifact server not yet moved. This document exists to pin down
+Status: **MCP client + federation** and **hcom** both landed and wired into
+syndesi. Artifact server not yet moved. This document exists to pin down
 scope before any extraction starts, after several false starts in the same
 conversation that moved code before the shape was settled.
 
@@ -39,7 +38,7 @@ than owning memory storage itself.
 |---|---|---|
 | MCP client + upstream federation | `syndesi/src/mcp.rs` (`mod core`, `Upstream`/`spawn_upstreams`/`build_catalog`) | **Landed and wired.** `src/client.rs` (`McpStdioClient`, rewritten against `serde_json` instead of syndesi's hand-rolled `meta::json`, so this crate has zero syndesi dependency) + `src/federation.rs` (`McpConfig`/`Upstream`/`spawn_upstreams`/`build_catalog`/`call_federated`). syndesi's `mcp.rs`/`meta.rs` now import these instead of defining their own copies (`Ptyktos/syndesi#14`, merged `7c74529`). The native-tool-serving / Gate-Guardrail-wired half of `mcp.rs` stays in syndesi. |
 | Artifact server | `syndesi/src/artifact.rs` (1,286 lines) | Not yet moved. Only touches `crate::meta` and `crate::session` (the latter is its hcom eventing) — already naturally coupled to hcom, so it travels with it. |
-| hcom | `syndesi/src/session.rs` (task queue, event ledger, session-linking: `hcom_task_add/_pending/_done/_result`, `append_hcom_event`/`replay_hcom`) | **Landed** (`src/hcom.rs`), **not yet wired** — syndesi's `session.rs` still has its own copy; no PR yet repointing its ~20 call sites. Correction from the earlier cut-line research: storage is **not** a standalone `sangdb` crate — it's `bedrock::sangdb::{Lorelake, Note}`. Depended on via `bedrock`'s `native` feature only (`default-features = false`), which does **not** pull in `serve` (modelfold, 900+ files) or `textfold` — confirmed against `bedrock`'s own `Cargo.toml` feature comments and syndesi's own manifest, which documents this exact split. Every call site reduces to the same primitive functions called with different opaque strings, so the whole module moved as-is. Not ported: `migrate_legacy_kvlog` (one-time ingestion of syndesi's pre-2026-08-05 `hcom.kvlog` file — a caller runs that itself, once, before switching to this module). Stays in syndesi: `main.rs`/`web_router.rs`'s wire-line→web-event decoder. |
+| hcom | `syndesi/src/session.rs` (task queue, event ledger, session-linking: `hcom_task_add/_pending/_done/_result`, `append_hcom_event`/`replay_hcom`) | **Landed and wired** (`src/hcom.rs`; `Ptyktos/syndesi#15`, merged `074f0f7`). Correction from the earlier cut-line research: storage is **not** a standalone `sangdb` crate — it's `bedrock::sangdb::{Lorelake, Note}`. Depended on via `bedrock`'s `native` feature only (`default-features = false`), which does **not** pull in `serve` (modelfold, 900+ files) or `textfold` — confirmed against `bedrock`'s own `Cargo.toml` feature comments and syndesi's own manifest, which documents this exact split. session.rs now re-exports `conduit::hcom::*`, so all ~20 existing call sites resolve unchanged with zero edits. Not ported: `migrate_legacy_kvlog` (one-time ingestion of syndesi's pre-2026-08-05 `hcom.kvlog` file — a caller runs that itself, once, before switching to this module). Stays in syndesi: `main.rs`/`web_router.rs`'s wire-line→web-event decoder. |
 
 ## What's new here (nothing exists yet — greenfield, informed by)
 
@@ -73,7 +72,6 @@ than owning memory storage itself.
 ## Next steps
 
 1. ~~Wire syndesi's `mcp.rs` to depend on this crate~~ — done.
-2. ~~Move hcom's primitives into `conduit::hcom`~~ — done. Repoint syndesi's
-   `session.rs` (and the ~20 call sites across the rest of the crate) to it,
-   deleting the local copy.
+2. ~~Move hcom's primitives into `conduit::hcom` and wire syndesi's
+   `session.rs`~~ — done.
 3. Move the artifact server alongside hcom.
