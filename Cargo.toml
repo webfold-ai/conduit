@@ -13,13 +13,13 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["clock"] }
-hashtrinity = { git = "https://github.com/Ptyktos/fold", package = "hashtrinity", features = ["derive"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+hashtrinity = { git = "https://github.com/Ptyktos/bedrock", package = "hashtrinity", features = ["derive"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
 # Only `bedrock::sangdb` (Lorelake/Note, the hcom event ledger's storage). The
 # "native" feature is the light path — sangdb doesn't need "serve" (pulls in
 # modelfold, 900+ files) or "textfold"; syndesi's own Cargo.toml documents
 # this exact split ("every other native-unconditional touchpoint has been
 # ported to a bedrock-local module... does not require serve").
-bedrock = { git = "https://github.com/Ptyktos/fold", package = "bedrock", default-features = false, features = ["native"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
