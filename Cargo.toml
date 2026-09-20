@@ -12,7 +12,7 @@ path = "src/lib.rs"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-hashtrinity = { git = "https://github.com/Ptyktos/bedrock", package = "hashtrinity", features = ["derive"], rev = "956c3a52cabe073461edc26f382616cad042f328" }
+hashtrinity = { git = "https://github.com/Ptyktos/fold", package = "hashtrinity", features = ["derive"], rev = "956c3a52cabe073461edc26f382616cad042f328" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
