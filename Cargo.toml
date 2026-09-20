@@ -13,13 +13,29 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["clock"] }
-hashtrinity = { git = "https://github.com/Ptyktos/bedrock", package = "hashtrinity", features = ["derive"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+# hashtrinity has its own canonical home — it is NOT a package inside
+# Ptyktos/bedrock (that repo has exactly one package, "bedrock"). This is
+# bedrock's own upstream source for hashtrinity too (see its Cargo.toml),
+# floated on branch = "main" there — so the [patch] below (not a rev here)
+# is what actually pins the one shared instance both conduit and bedrock
+# resolve to.
+hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", branch = "main", features = ["derive"] }
 # Only `bedrock::sangdb` (Lorelake/Note, the hcom event ledger's storage). The
 # "native" feature is the light path — sangdb doesn't need "serve" (pulls in
 # modelfold, 900+ files) or "textfold"; syndesi's own Cargo.toml documents
 # this exact split ("every other native-unconditional touchpoint has been
 # ported to a bedrock-local module... does not require serve").
-bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "2df319f2a5ffff7a56eca683826a53d4f12f2dc8" }
+# rev is Ptyktos/bedrock's own main tip, NOT the old fold-monorepo hash —
+# bedrock was extracted to its own repo with a fresh commit history.
+bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "4261291077d8002c092ac853ae9397a65cf397bf" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
+
+# Pins the ONE hashtrinity instance the whole graph resolves to (this crate's
+# direct dep above, and bedrock's own transitive dep on the same git source)
+# to the commit before OrderStore::Dense moved onto `apeiron::Words` — that
+# item doesn't exist on apeiron@main yet (live cross-repo sync gap between
+# hashtrinity and apeiron, not fixable from here). Bump once apeiron lands it.
+[patch."https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git"]
+hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", rev = "02640fb" }
