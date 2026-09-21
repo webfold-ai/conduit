@@ -2,8 +2,12 @@
 //! and the model. See ARCHITECTURE.md for the full scope; this crate
 //! currently implements the MCP client + upstream federation slice of it.
 
-pub mod artifact;
+// TEMPORARILY disabled for isolated codemode.rs verification — both pull in `bedrock`,
+// which is currently broken upstream (sangdb API drift, unrelated to codemode.rs). Restore
+// once that's fixed.
+// pub mod artifact;
 pub mod agent_loop_dispatch;
 pub mod client;
+pub mod codemode;
 pub mod federation;
-pub mod hcom;
+// pub mod hcom;

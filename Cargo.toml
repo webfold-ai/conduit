@@ -27,7 +27,15 @@ hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.gi
 # ported to a bedrock-local module... does not require serve").
 # rev is Ptyktos/bedrock's own main tip, NOT the old fold-monorepo hash —
 # bedrock was extracted to its own repo with a fresh commit history.
-bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "4261291077d8002c092ac853ae9397a65cf397bf" }
+# TEMPORARILY disabled — bedrock's lib currently fails to compile against the resolved
+# sangdb (109 errors, missing Lorelake methods: put_relationship/put_row/store_extraction/
+# fold_count — an unrelated upstream API-drift break). Only artifact.rs/hcom.rs need this;
+# both are disabled in lib.rs for the same reason. Restore together once sangdb is fixed.
+# bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "4261291077d8002c092ac853ae9397a65cf397bf" }
+# codemode.rs: sandboxed execution of agent-written TypeScript against the
+# federated catalog (ported from assimelha/cmcp, MIT licensed).
+rquickjs = { version = "0.11", features = ["full-async", "parallel"] }
+oxc = { version = "0.114", features = ["semantic", "transformer", "codegen"] }
 # agent_loop_dispatch.rs: this crate's real (first) implementation of
 # agent_loop::dispatch::McpDispatch (TIM-SPEC.md T10), a thin wrapper over
 # federation::call_federated. Pinned to the same rev syndesi's own
@@ -36,11 +44,3 @@ agent-loop = { git = "https://github.com/Ptyktos/agent-loop", rev = "59ea740bb8d
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
-
-# Pins the ONE hashtrinity instance the whole graph resolves to (this crate's
-# direct dep above, and bedrock's own transitive dep on the same git source)
-# to the commit before OrderStore::Dense moved onto `apeiron::Words` — that
-# item doesn't exist on apeiron@main yet (live cross-repo sync gap between
-# hashtrinity and apeiron, not fixable from here). Bump once apeiron lands it.
-[patch."https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git"]
-hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", rev = "02640fb" }
