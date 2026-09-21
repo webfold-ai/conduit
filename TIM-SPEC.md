@@ -460,6 +460,70 @@ The risk named in the request was: low success rate, not fast, does not generali
         task's own dispatch-module doc comment. `web_backend.rs`'s duplicate dispatch loop is
         the other concrete, scoped follow-up (collapse it onto `ToolLoopHost` the same way
         `main.rs` was, via a `WebStateWithUi`-shaped adapter).
+- [x] T10 — **SHIPPED, 2026-09-21. `telos` and `conduit` wired as real, independent
+      `agent-loop` trait implementations** — the two consumers T9 named, not a `tim`
+      integration (same explicit user separation T9 documented: "half this work is meant to
+      be around telos/conduit working with the agent loop"). Both adapters read the real
+      trait definitions and the real target-crate types before writing anything, per this
+      whole effort's standing discipline, and neither changes what its underlying engine
+      decides or dispatches.
+      - **`conduit`: `ConduitDispatch` implements `agent_loop::dispatch::McpDispatch`**
+        (`conduit/src/agent_loop_dispatch.rs`, new file). A thin wrapper over the real,
+        unmodified `federation::call_federated` — exactly the shape `agent-loop`'s own
+        `dispatch.rs` doc comment named as the natural first implementation — converting
+        `McpError` to the trait's `String` error type at the boundary only. Proven with a
+        real integration test (`conduit/tests/agent_loop_dispatch_it.rs`): a real subprocess
+        (`conduit/src/bin/echo_mcp_fixture.rs`, a minimal but real MCP stdio server speaking
+        actual JSON-RPC 2.0 `initialize`/`tools/list`/`tools/call`) is spawned through the
+        real `federation::spawn_upstreams`/`build_catalog`, then dispatched through
+        `ConduitDispatch::call` over the real stdio pipes and back — not a type-check against
+        a fake trait object, a real round trip through a real (if trivial) upstream.
+        `agent-loop` added as a git dependency, pinned to the same rev `syndesi`'s own
+        Cargo.toml already pins. Committed as an isolated set of hunks (`git hash-object` +
+        `git update-index --cacheinfo` against `HEAD`'s `Cargo.toml`/`src/lib.rs`, not
+        `git add -A`) so a concurrent session's own in-progress, unrelated work in the same
+        working tree (bedrock temporarily disabled pending an unrelated upstream sangdb
+        break, `codemode.rs`'s rquickjs/oxc deps) landed in neither this commit nor its diff
+        — confirmed after commit: `git diff` on `Cargo.toml`/`src/lib.rs` shows only that
+        other session's changes, still uncommitted, exactly as found. `CARGO_INCREMENTAL=0
+        cargo test`, run both before and after the commit: 11 pre-existing lib tests + 1 new
+        integration test, all passing, 1 pre-existing `#[ignore]`d live-MCP test unaffected.
+      - **`telos`: `TelosPolicyGate` implements `agent_loop::gate::PolicyGate`**
+        (`telos-client/src/agent_loop_gate.rs`, new file). Unlike `syndesi`'s own
+        `PolicyGate` impl on `State` (which folds Telos in as the last of four layers behind
+        AIM/sangDB/guardrail), this is a genuinely `telos`-native host — no AIM/sangDB/Cedar-
+        entity/guardrail type anywhere near the trait boundary. `check_local` always allows
+        (telos-policy has no separate synchronous, no-I/O concept of its own to short-circuit
+        on — allowing here changes nothing about what gets decided, it just avoids evaluating
+        Telos's real stack twice); `check_full` is the unmodified `TelosEngine::gate` call.
+        The `CodeAction`+tool-name -> `AgentContext`/`ActionProposal` translation is the exact
+        `AgentContext::no_budget`/`ActionProposal::zero_cost` shape `syndesi`'s own
+        `gate_and_guardrail_check` (`syndesi/src/main.rs`) already builds to call Telos — the
+        same real, shipped call path, not a new one; checked directly against that code
+        rather than assumed. Three real tests: an allow under telos-policy's bundled default
+        rulesets (permit-by-default Cedar + unlimited ZEN — what `syndesi` itself runs under
+        in production), a deny under margin's real, unmodified `policies/cedar/margin.cedar`
+        (`ActionProposal::zero_cost`'s `attribution_method` of `"n/a"` is not in that policy's
+        permitted set, so Cedar's own default-deny fires before ZEN/P&L are ever reached —
+        a real policy file denying a real input, not a fabricated deny path), and a check on
+        `check_local`'s always-allow contract. `agent-loop` added as a git dependency, pinned
+        to the same rev `conduit`'s and `syndesi`'s own Cargo.toml already pin. Committed
+        cleanly (no concurrent-session interference found in `telos-client/`, confirmed via
+        `git diff` before staging) after first confirming the workspace's actual current
+        build state directly rather than trusting an earlier session's note: `cargo check
+        --workspace` and `cargo test --workspace` both real `Finished`/all-green (18
+        pre-existing tests + 3 new, 21/21 passing) — the "298-error bedrock-fork" issue an
+        earlier session flagged did not reproduce; telos's workspace builds clean today.
+      - **What T10 did not touch.** `web_backend.rs`'s duplicate `ToolLoopHost`-shaped
+        dispatch loop (T9's other named follow-up) — out of this task's two-adapter scope,
+        not attempted here. `syndesi/src/mcp.rs::call_tool_inner`'s own small inline
+        federation duplicate — also untouched, per T9's own reasoning (native-tool-serving
+        switchboard, not "the loop"). Neither adapter is wired into any real running host
+        yet (`syndesi` still uses its own `State`-based `PolicyGate`/`ToolLoopHost` impls,
+        unchanged) — `ConduitDispatch`/`TelosPolicyGate` are real, tested implementations of
+        the two traits, ready for a future host to construct and use, the same shape
+        `agent-loop`'s own 29 tests already proved the traits were implementable against in
+        isolation.
 
 ---
 
@@ -778,3 +842,99 @@ definition) and `agent_loop::tool_loop::ToolLoopHost` (implement the six methods
 `conduit`'s own tool-call-batch state, the same shape `StateWithUi` satisfies for syndesi's TUI).
 `McpDispatch`'s first real implementation and `web_backend.rs`'s `WebStateWithUi`-shaped
 follow-up are the two concrete, scoped gaps this addendum names rather than leaves implicit.
+
+### Addendum — T10: `telos` and `conduit` wired as real `agent-loop` trait implementations (2026-09-21)
+
+**Not a `tim` integration — the other half of the architecture-extraction work T9 started,
+explicitly named by the user.** T9's own framing said it directly: "half this work is meant to
+be around telos/conduit working with the agent loop. Syndesi is just one part." T9 shipped the
+two traits and syndesi's own use of them; T10 is `telos` and `conduit` each implementing one of
+those traits for real, independently of syndesi.
+
+**Read before writing, both sides.** `agent-loop`'s real `dispatch::McpDispatch` (`async fn
+call(&mut self, name: &str, args: Value) -> Option<Result<String, String>>`) and `gate::PolicyGate`
+(`subject()`/`check_local()`/`check_full()`, plus the exact `dispatch_action` orchestration that
+calls them) were read from the actual shipped crate, not assumed from T9's prose description.
+`conduit::federation`'s real `Upstream`/`CatalogEntry`/`McpConfig`/`spawn_upstreams`/
+`build_catalog`/`call_federated` (`conduit/src/federation.rs`) and `telos-client`'s real
+`TelosEngine::gate`/`telos-policy`'s real `AgentContext`/`ActionProposal`/`Decision`/
+`DecisionLayer` (`telos-client/src/lib.rs`, `telos-policy/src/{proposal,types,engine}.rs`) were
+all read in full before either adapter was written. `syndesi/src/main.rs`'s own real
+`gate_and_guardrail_check` (the `agent`/`prop`/`telos_engine().gate(...)` lines) was checked
+directly to source the exact `AgentContext::no_budget`/`ActionProposal::zero_cost` shape
+`TelosPolicyGate` reuses, rather than inventing a different translation.
+
+**`conduit`: `ConduitDispatch` (`src/agent_loop_dispatch.rs`).** Borrows a caller's
+already-built `catalog: &[CatalogEntry]`/`upstreams: &mut [Upstream]` and delegates every
+`McpDispatch::call` to the real, unmodified `federation::call_federated`, mapping `McpError` to
+`String` only at the trait boundary. No new federation mechanics. Verified with a real
+subprocess, not a mock: `src/bin/echo_mcp_fixture.rs` is a genuine (if minimal) MCP stdio server
+— real JSON-RPC 2.0 `initialize`/`tools/list`/`tools/call` over real stdin/stdout pipes — spawned
+through the real `federation::spawn_upstreams`, cataloged through the real `build_catalog`, then
+called through `ConduitDispatch::call` in `tests/agent_loop_dispatch_it.rs`. That test asserts
+both documented cases: a cataloged tool call round-trips real text back (`"hello agent-loop"`),
+and an unknown name returns `None` (not an error), matching `call_federated`'s own contract.
+`CARGO_INCREMENTAL=0 cargo test`: real `Finished`, 11 pre-existing lib tests + 1 new integration
+test passing, 1 pre-existing `#[ignore]`d live-MCP test unaffected — checked both before and
+after committing.
+
+**Concurrent-session hygiene, actually done, not assumed safe.** This working tree had a
+different, unrelated session's in-progress changes already present when this task started:
+`Cargo.toml`'s `bedrock` dependency temporarily commented out (an unrelated, pre-existing upstream
+sangdb API-drift break — 109 errors, missing Lorelake methods, confirmed via that session's own
+code comment, not investigated further here per this task's own scope discipline) plus
+`rquickjs`/`oxc` deps and a hashtrinity `[patch]` removal for `codemode.rs` verification, and
+`src/lib.rs`'s `artifact`/`hcom` modules gated off for the same reason. Rather than `git add -A`
+(which would have swept those unrelated, unfinished changes into this commit) or hand-editing
+around them (risking silently reverting them), this task built the exact post-commit `Cargo.toml`/
+`src/lib.rs` content from `git show HEAD:...` plus only its own two additions, wrote each as a
+blob with `git hash-object -w`, and staged them directly with `git update-index --cacheinfo`
+— leaving the working tree (and hence the other session's uncommitted edits) completely
+untouched. Confirmed after the commit: `git diff` on both files shows exactly that other
+session's changes, still uncommitted, byte-identical to before this task started.
+
+**`telos`: `TelosPolicyGate` (`telos-client/src/agent_loop_gate.rs`).** A genuinely
+`telos`-native `PolicyGate` — unlike `syndesi`'s own impl on `State` (Telos as the last of four
+enforcement layers behind AIM/sangDB/guardrail), this type holds nothing but a `TelosEngine`, an
+`AgentContext`, and a subject label. `check_local` always returns `Allow`: telos-policy has no
+synchronous, no-I/O fast path of its own to run there, so allowing unconditionally at that layer
+changes nothing about what gets decided — every real decision is inside `check_full`, which is
+the unmodified `TelosEngine::gate(&self.agent, &prop).await` call, mapping the real
+`Decision{allowed, layer, reason}` onto the trait's `Result<(), String>`. Three real tests, using
+telos-policy's own real, already-shipped rulesets/fixtures (not fabricated for this task): (1) an
+allow under `TelosEngine::with_default_rulesets()` (permit-by-default Cedar + `UNLIMITED_JDM` —
+the exact rulesets `syndesi::build_telos_engine`'s fallback branch uses in production) with a
+`Think` action; (2) a deny under `TelosEngine::from_repo(telos-policy's real directory)`, which
+pairs the real `policies/cedar/margin.cedar` with `MARGIN_SPEND_BANDS_JDM` — `ActionProposal::
+zero_cost`'s `attribution_method` of `"n/a"` is not in margin.cedar's permitted set
+(`["holdout","ab_test","before_after","matched_control","direct_reconciliation"]`), so Cedar's own
+real, unmodified evaluation denies by default before ZEN or the P&L gate are ever reached; the
+test asserts the resulting error names the real `DecisionLayer::Cedar`; (3) a direct check that
+`check_local` always allows, documenting the deliberate always-defer-to-`check_full` design rather
+than leaving it unstated. `agent-loop` added as a git dependency, pinned to the same rev
+`conduit`'s and `syndesi`'s Cargo.toml already pin.
+
+**Telos's actual build state, checked directly, not assumed from an earlier session's note.**
+This task's own instructions flagged an earlier session's finding of a "298-error bedrock-fork
+issue" as possibly stale. Checked directly rather than trusted either way:
+`CARGO_INCREMENTAL=0 cargo check --workspace -j2` and `cargo test --workspace -j2` from a clean
+process state (`free -h`/`ps aux` checked first, no concurrent cargo/rustc running) both produced
+a real `Finished` marker and zero `error[`, with all 18 pre-existing tests across
+`telos-workorder`/`telos-policy`/`telos-receipt`/`telos-client` plus this task's 3 new ones
+passing (21/21). The 298-error issue did not reproduce — telos's workspace builds clean today,
+confirmed, not assumed. `telos-client/Cargo.toml`/`src/lib.rs`'s diff had zero interference from
+any concurrent session (checked via `git diff` before staging), so this commit used a plain
+`git add` of exactly the three files this task touched, no filtered-patch machinery needed.
+
+**What T10 deliberately did not touch.** Neither adapter is wired into any real running host —
+`syndesi` continues to use its own `State`-based `PolicyGate`/`ToolLoopHost` implementations,
+unchanged. `web_backend.rs`'s duplicate `ToolLoopHost`-shaped dispatch loop (T9's other named
+follow-up) and `syndesi/src/mcp.rs::call_tool_inner`'s own small inline federation duplicate were
+both left exactly as T9 found them — out of this task's two-adapter scope. `ConduitDispatch`/
+`TelosPolicyGate` are real, tested implementations of their respective traits, ready for a future
+host (a `conduit`-native or `telos`-native agent loop, not syndesi) to construct and drive.
+
+**Effect on T9's own "What T10 needs to build on."** Both named gaps are now closed: a `telos`-
+native `PolicyGate` implementation exists and is tested (allow + deny), and `conduit`'s
+`McpDispatch` implementation — the one T9's own module doc said was "named ... but not built" —
+is now built and tested against a real upstream.
