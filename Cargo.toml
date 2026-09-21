@@ -28,6 +28,11 @@ hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.gi
 # rev is Ptyktos/bedrock's own main tip, NOT the old fold-monorepo hash —
 # bedrock was extracted to its own repo with a fresh commit history.
 bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "4261291077d8002c092ac853ae9397a65cf397bf" }
+# agent_loop_dispatch.rs: this crate's real (first) implementation of
+# agent_loop::dispatch::McpDispatch (TIM-SPEC.md T10), a thin wrapper over
+# federation::call_federated. Pinned to the same rev syndesi's own
+# Cargo.toml pins, for the same reason (a documented, reproducible build).
+agent-loop = { git = "https://github.com/Ptyktos/agent-loop", rev = "59ea740bb8d9f468d34585c200e10aab2e4a013c" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
