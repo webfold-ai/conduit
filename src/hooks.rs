@@ -541,6 +541,49 @@ where
     result
 }
 
+/// Generic hook-aware federated dispatch. Maps `prefixed` to a
+/// `HookPoint` via `tool_to_hook_point`, fires `before` / `after`
+/// around the caller-supplied `call` closure, and surfaces the
+/// `Result`. Use this when you own the upstream types
+/// (`Upstream`/`CatalogEntry`/`McpStdioClient`) — e.g. ai-gateway
+/// has its own hand-copy of those types and uses this dispatcher
+/// to inherit conduit's hook wiring without inheriting its
+/// upstream-type shape.
+///
+/// `call` is `FnOnce(Value) -> Future<Result<String, E>>` — it
+/// receives the (cloned) `arguments` and returns a Future. `E` is
+/// generic, so the dispatcher's error type follows the caller's
+/// upstream-error type. The closure runs inside
+/// `with_hooks_async_result`, so `fire_after` runs even when the
+/// Future resolves to `Err` and the after-payload is tagged with
+/// `{ ok: false, error: format!("{}", e) }`.
+///
+/// Returns `None` only when `prefixed` is empty (a sentinel
+/// callers can use to short-circuit); otherwise returns `Some(r)`.
+/// Whether the upstream's tool exists is the closure's problem.
+pub async fn dispatch_federated_with_hooks<F, Fut, E>(
+    bus: &HookBus,
+    prefixed: &str,
+    arguments: Value,
+    call: F,
+) -> Option<Result<String, E>>
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<String, E>>,
+    E: std::fmt::Display,
+{
+    if prefixed.is_empty() {
+        return None;
+    }
+    let point = tool_to_hook_point(prefixed);
+    let payload = serde_json::json!({
+        "tool": prefixed,
+        "args": arguments.clone(),
+    });
+    let result = with_hooks_async_result(bus, point, payload, || call(arguments)).await;
+    Some(result)
+}
+
 /// Map a federated tool name to the closest `HookPoint`. The five
 /// named primitives get their dedicated variants; everything else
 /// falls through to `Custom("<name>")` so the audit log captures

@@ -4,7 +4,7 @@
 //! (which tools are allowed, rate limits, audit) is the caller's job.
 
 use crate::client::{McpError, McpStdioClient, McpTool};
-use crate::hooks::{tool_to_hook_point, with_hooks_async_result, HookBus, HookPoint};
+use crate::hooks::{dispatch_federated_with_hooks, HookBus};
 use hashtrinity::Table;
 use serde_json::Value;
 use std::sync::Arc;
@@ -127,18 +127,16 @@ pub async fn call_federated(
 /// Hook-aware variant of `call_federated`. Fires
 /// `bus.fire_before(point, args)` then awaits the upstream
 /// `call_tool`, then fires `bus.fire_after(point, result_payload)`.
-/// The `point` is `tool_to_hook_point(prefixed)` — the five named
-/// primitives map to their dedicated `HookPoint` variants;
-/// everything else falls through to `HookPoint::Custom(prefixed)`.
+/// The actual hook-firing logic lives in
+/// `crate::hooks::dispatch_federated_with_hooks`; this function
+/// is a thin wrapper that resolves the catalog entry and forwards
+/// to the dispatcher. That's how ai-gateway (which has its own
+/// hand-copy of these types) gets the same hook wiring without
+/// duplicating it.
 ///
-/// `fire_after` runs even when the upstream returns `Err`, with
-/// `{ ok: false, error: ... }` in the after-payload. That's the
-/// ADLC fail-open-for-audit pattern: the audit log records the
-/// event regardless of outcome.
-///
-/// Pass a `HookSink::BlackHole` bus if you want to call this from
-/// a context that doesn't have a real audit sink but still wants
-/// the same fire-before/fire-after shape (handy in tests).
+/// `fire_after` runs even when the upstream returns `Err`. Pass a
+/// `HookSink::BlackHole` bus if you want to call this from a
+/// context that doesn't have a real audit sink (handy in tests).
 pub async fn call_federated_with_hooks(
     catalog: &[CatalogEntry],
     upstreams: &mut [Upstream],
@@ -148,19 +146,14 @@ pub async fn call_federated_with_hooks(
 ) -> Option<Result<String, McpError>> {
     let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
     let upstream = &mut upstreams[entry.upstream_idx];
-    let point: HookPoint = tool_to_hook_point(prefixed);
-    let payload = serde_json::json!({
-        "tool": prefixed,
-        "args": arguments.clone(),
-    });
     let tool_name = entry.tool.name.clone();
-    let result = with_hooks_async_result(
+    let result = dispatch_federated_with_hooks(
         bus,
-        point,
-        payload,
-        || async move { upstream.client.call_tool(&tool_name, arguments).await },
+        prefixed,
+        arguments,
+        move |args| async move { upstream.client.call_tool(&tool_name, args).await },
     )
-    .await;
+    .await?;
     Some(result)
 }
 
