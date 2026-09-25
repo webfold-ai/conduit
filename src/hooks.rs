@@ -104,7 +104,10 @@ pub enum HookPoint {
     /// Escape hatch for boundaries not in the named list. The `&'static str`
     /// keeps log lines readable and avoids per-call allocation. Don't use
     /// this for the five named points above — the enum exists for those.
-    Custom(&'static str),
+    /// At construction the lifetime must be `'static` (a string literal),
+    /// OR you can pass a runtime-derived `String` via `.into()` (it'll
+    /// clone into a `Cow::Owned`).
+    Custom(std::borrow::Cow<'static, str>),
 }
 
 impl HookPoint {
@@ -492,6 +495,85 @@ where
     result
 }
 
+/// Async version of `with_hooks`. The closure returns a Future; the
+/// before-fire is sync, then we await the future, then the
+/// after-fire is sync. fire_after still runs even when the future
+/// returns Err (the future's Err variant is handled here the same
+/// way as the sync `with_hooks_result` does).
+///
+/// This is the natural primitive for any caller that already lives
+/// in a tokio runtime — `McpClient::call_tool`, the federation
+/// router, ai-gateway's HTTP handlers, etc.
+pub async fn with_hooks_async<F, Fut, R>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> R
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = R>,
+{
+    bus.fire_before(point.clone(), payload.clone());
+    let value = op().await;
+    bus.fire_after(point, payload);
+    value
+}
+
+/// Async, Result-aware version. The after-payload is built from the
+/// Future's `Result` output: `{ ok: true, value: T }` on Ok,
+/// `{ ok: false, error: String }` on Err. fire_after still runs
+/// when the Future resolves to Err.
+pub async fn with_hooks_async_result<F, Fut, T, E>(
+    bus: &HookBus,
+    point: HookPoint,
+    payload: Value,
+    op: F,
+) -> Result<T, E>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+    T: Serialize,
+    E: std::fmt::Display,
+{
+    bus.fire_before(point.clone(), payload.clone());
+    let result = op().await;
+    let after_payload = match &result {
+        Ok(v) => serde_json::json!({ "ok": true, "value": v }),
+        Err(e) => serde_json::json!({ "ok": false, "error": format!("{}", e) }),
+    };
+    bus.fire_after(point, after_payload);
+    result
+}
+
+/// Map a federated tool name to the closest `HookPoint`. The five
+/// named primitives get their dedicated variants; everything else
+/// falls through to `Custom("<name>")` so the audit log captures
+/// every tool call (not just the named ones).
+///
+/// The mapping is intentionally string-based rather than typed
+/// (`HookPoint::MemoryFoldAdd` rather than a new
+/// `HookPoint::ToolCall { tool: String }` variant) so it composes
+/// with the existing `Counting` hook's pre-populated cells — a
+/// memoryfold.add call increments the same counter that a hand-
+/// crafted `fire_before(HookPoint::MemoryFoldAdd, ...)` would.
+pub fn tool_to_hook_point(prefixed: &str) -> HookPoint {
+    // Longest matches first so `cache_hit` (3 segments after the
+    // server prefix) wins over a tool that just ends in `hit`.
+    if prefixed.ends_with("_add") || prefixed.ends_with(".add") {
+        HookPoint::MemoryFoldAdd
+    } else if prefixed.ends_with("_decide") || prefixed.ends_with(".decide") {
+        HookPoint::TelosDecision
+    } else if prefixed.ends_with("_route") || prefixed.ends_with(".route") {
+        HookPoint::SwitchyardRoute
+    } else if prefixed.ends_with("_lift") || prefixed.ends_with(".lift") {
+        HookPoint::CalamineLift
+    } else if prefixed.ends_with("_cache_hit")
+        || prefixed.ends_with(".cache_hit")
+        || prefixed.ends_with("_cache-hit")
+        || prefixed.ends_with(".cache-hit")
+    {
+        HookPoint::DocumentCacheHit
+    } else {
+        HookPoint::Custom(prefixed.to_string().into())
+    }
+}
+
 /// `with_hooks` that ALSO catches panics from `op` and emits an
 /// after-payload with `panic: true` plus the panic message instead
 /// of letting the panic unwind further. Returns `std::thread::Result`
@@ -836,7 +918,7 @@ mod tests {
         assert_eq!(HookPoint::SwitchyardRoute.label(), "SwitchyardRoute");
         assert_eq!(HookPoint::CalamineLift.label(), "CalamineLift");
         assert_eq!(HookPoint::DocumentCacheHit.label(), "DocumentCacheHit");
-        assert_eq!(HookPoint::Custom("foo").label(), "Custom(foo)");
+        assert_eq!(HookPoint::Custom("foo".into()).label(), "Custom(foo)");
     }
 
     #[test]
@@ -1208,7 +1290,7 @@ mod tests {
         let path = fresh_jsonl_path("custom_label");
         let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
         bus.fire_before(
-            HookPoint::Custom("syndesi/runtime/call"),
+            HookPoint::Custom("syndesi/runtime/call".into()),
             json!({"x": 1}),
         );
 
@@ -1310,6 +1392,136 @@ mod tests {
         // Bus dropped. We can remove the file cleanly. If a handle
         // were leaked, the remove would still succeed on Linux but
         // this test is mostly about confirming no panic at drop.
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn tool_to_hook_point_maps_five_named_primitives() {
+        use super::tool_to_hook_point;
+        // Convention 1: server_tool form (`memoryfold_add`).
+        assert!(matches!(tool_to_hook_point("memoryfold_add"), HookPoint::MemoryFoldAdd));
+        assert!(matches!(tool_to_hook_point("telos_decide"), HookPoint::TelosDecision));
+        assert!(matches!(tool_to_hook_point("switchyard_route"), HookPoint::SwitchyardRoute));
+        assert!(matches!(tool_to_hook_point("calamine_apeiron_lift"), HookPoint::CalamineLift));
+        assert!(matches!(tool_to_hook_point("webfold_document_cache_hit"), HookPoint::DocumentCacheHit));
+        // Convention 2: dot form (`memoryfold.add`).
+        assert!(matches!(tool_to_hook_point("memoryfold.add"), HookPoint::MemoryFoldAdd));
+        assert!(matches!(tool_to_hook_point("telos.decide"), HookPoint::TelosDecision));
+    }
+
+    #[test]
+    fn tool_to_hook_point_unknown_falls_through_to_custom() {
+        use super::tool_to_hook_point;
+        let p = tool_to_hook_point("totally_unknown_tool");
+        match p {
+            HookPoint::Custom(s) => assert_eq!(s, "totally_unknown_tool"),
+            _ => panic!("expected Custom, got {:?}", p.label()),
+        }
+    }
+
+    #[test]
+    fn tool_to_hook_point_handles_kebab_cache_hit() {
+        use super::tool_to_hook_point;
+        // `cache-hit` is the canonical body; `cache_hit` (snake)
+        // also maps to DocumentCacheHit. Anything else for the body
+        // falls through to Custom.
+        assert!(matches!(tool_to_hook_point("webfold_cache_hit"), HookPoint::DocumentCacheHit));
+        assert!(matches!(tool_to_hook_point("webfold_cache-hit"), HookPoint::DocumentCacheHit));
+        assert!(matches!(tool_to_hook_point("webfold.something.else"), HookPoint::Custom(_)));
+    }
+
+    #[test]
+    fn with_hooks_async_fires_before_and_after() {
+        let path = fresh_jsonl_path("async_middleware");
+        let bus = std::sync::Arc::new(HookBus::with_actor(
+            HookSink::Jsonl(path.clone()),
+            "test",
+        ));
+
+        // Run on a tokio runtime — the test helper is sync, so we
+        // use a one-shot local runtime.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let r: u32 = rt.block_on(async {
+            with_hooks_async(
+                &bus,
+                HookPoint::MemoryFoldAdd,
+                json!({"key": "k"}),
+                || async { 42_u32 },
+            )
+            .await
+        });
+        assert_eq!(r, 42);
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["phase"], "before");
+        assert_eq!(lines[0]["payload"]["key"], "k");
+        assert_eq!(lines[1]["phase"], "after");
+        assert_eq!(lines[1]["payload"]["key"], "k");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_async_result_tags_after_payload_with_ok_value() {
+        let path = fresh_jsonl_path("async_middleware_result_ok");
+        let bus = std::sync::Arc::new(HookBus::with_actor(
+            HookSink::Jsonl(path.clone()),
+            "test",
+        ));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let r: Result<u32, String> = rt.block_on(async {
+            with_hooks_async_result(
+                &bus,
+                HookPoint::MemoryFoldAdd,
+                json!({"k": "v"}),
+                || async { Ok(7_u32) },
+            )
+            .await
+        });
+        assert_eq!(r.unwrap(), 7);
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["payload"]["ok"], true);
+        assert_eq!(lines[1]["payload"]["value"], 7);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_async_result_tags_after_payload_with_error_string() {
+        let path = fresh_jsonl_path("async_middleware_result_err");
+        let bus = std::sync::Arc::new(HookBus::with_actor(
+            HookSink::Jsonl(path.clone()),
+            "test",
+        ));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let r: Result<u32, String> = rt.block_on(async {
+            with_hooks_async_result(
+                &bus,
+                HookPoint::MemoryFoldAdd,
+                json!({"k": "v"}),
+                || async { Err::<u32, _>("upstream timeout".to_string()) },
+            )
+            .await
+        });
+        assert_eq!(r.unwrap_err(), "upstream timeout");
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["payload"]["ok"], false);
+        assert_eq!(lines[1]["payload"]["error"], "upstream timeout");
+
         let _ = std::fs::remove_file(&path);
     }
 }
