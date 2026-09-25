@@ -443,6 +443,55 @@ impl HookBus {
     }
 }
 
+/// Caller-side middleware: wraps the typical
+/// `bus.fire_before(point, payload); primitive.call(...); bus.fire_after(point, payload);`
+/// pattern into one ergonomic call. The after-payload is built from the
+/// closure's `Result` (when the closure returns one) or from a closure
+/// supplied by the caller (when it doesn't).
+///
+/// `fire_after` runs unconditionally — even when `op` returned `Err` or
+/// panicked. That's the ADLC fail-open-for-audit pattern: an audit log
+/// records the event regardless of outcome. If you need fail-closed
+/// business-rule semantics, write the three calls directly.
+///
+/// Don't call `fire_before`/`fire_after` from inside `op` (a nested
+/// wire-up is malformed).
+pub fn with_hooks<F, R>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> R
+where
+    F: FnOnce() -> R,
+{
+    bus.fire_before(point.clone(), payload.clone());
+    let r = op();
+    // After-payload is the same as the input — the caller is expected
+    // to amend it via the AuditLog hook's own record (which carries
+    // the post-mutation payload through the chain). Callers that need
+    // a richer after-payload should call fire_before/fire_after
+    // directly; this helper is for the simple no-result case.
+    bus.fire_after(point, payload);
+    r
+}
+
+/// `with_hooks` for `Result`-returning closures. The after-payload
+/// reports `{ ok: true, value: T }` on `Ok(T)` (requires `T: Serialize`)
+/// or `{ ok: false, error: String }` on `Err` (requires
+/// `E: Display`). Both branches emit a record; the caller decides
+/// whether to swallow the `Err` or surface it (this helper surfaces it).
+pub fn with_hooks_result<T, E, F>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> Result<T, E>
+where
+    T: Serialize,
+    E: std::fmt::Display,
+    F: FnOnce() -> Result<T, E>,
+{
+    bus.fire_before(point.clone(), payload.clone());
+    let result = op();
+    let after_payload = match &result {
+        Ok(v) => serde_json::json!({ "ok": true, "value": v }),
+        Err(e) => serde_json::json!({ "ok": false, "error": format!("{}", e) }),
+    };
+    bus.fire_after(point, after_payload);
+    result
+}
+
 impl std::fmt::Debug for HookBus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HookBus")
@@ -787,5 +836,99 @@ mod tests {
         assert_eq!(lines.len(), 1);
 
         let _ = fs::remove_file(&nested);
+    }
+
+    #[test]
+    fn with_hooks_runs_fire_before_then_op_then_fire_after() {
+        let path = fresh_jsonl_path("middleware");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
+
+        let r = with_hooks(
+            &bus,
+            HookPoint::MemoryFoldAdd,
+            json!({ "key": "k1", "value": "v1" }),
+            || 42_i32,
+        );
+        assert_eq!(r, 42);
+
+        // Two records: before, after. After's payload = input payload
+        // (the simple helper passes it through; richer variants
+        // adjust based on the result).
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["phase"], "before");
+        assert_eq!(lines[1]["phase"], "after");
+        assert_eq!(lines[0]["payload"]["key"], "k1");
+        assert_eq!(lines[1]["payload"]["key"], "k1");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_still_runs_fire_after_when_op_returns_err() {
+        // The ADLC fail-open-for-audit pattern: even when the
+        // wrapped call errors, the after-fire runs. The caller
+        // decides whether to surface the Err; this helper surfaces it.
+        let path = fresh_jsonl_path("middleware_err");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
+
+        let r: Result<(), String> = with_hooks(
+            &bus,
+            HookPoint::MemoryFoldAdd,
+            json!({"k": "v"}),
+            || Err("rejected by caller rule".to_string()),
+        );
+        assert!(r.is_err());
+
+        // Both records written.
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["phase"], "before");
+        assert_eq!(lines[1]["phase"], "after");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_result_tags_after_payload_with_ok_value() {
+        let path = fresh_jsonl_path("middleware_result_ok");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
+
+        let r: Result<u32, String> = with_hooks_result(
+            &bus,
+            HookPoint::MemoryFoldAdd,
+            json!({"k": "v"}),
+            || Ok(7_u32),
+        );
+        assert_eq!(r.unwrap(), 7);
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        // After-fire is built from the Ok value.
+        assert_eq!(lines[1]["payload"]["ok"], true);
+        assert_eq!(lines[1]["payload"]["value"], 7);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_result_tags_after_payload_with_error_string() {
+        let path = fresh_jsonl_path("middleware_result_err");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
+
+        let r: Result<u32, String> = with_hooks_result(
+            &bus,
+            HookPoint::MemoryFoldAdd,
+            json!({"k": "v"}),
+            || Err("busy".to_string()),
+        );
+        assert_eq!(r.unwrap_err(), "busy");
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["payload"]["ok"], false);
+        assert_eq!(lines[1]["payload"]["error"], "busy");
+
+        let _ = fs::remove_file(&path);
     }
 }

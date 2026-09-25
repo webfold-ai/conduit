@@ -3,4 +3,5 @@
 //! own hooks; see `docs/HOOKS.md` §"Registering a hook" for the pattern.
 
 pub mod audit_log;
+pub mod counting;
 pub mod redact_pii;

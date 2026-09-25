@@ -73,6 +73,13 @@ impl HookBus {
     pub fn fire_before(&self, point: HookPoint, payload: Value);
     pub fn fire_after (&self, point: HookPoint, payload: Value);
 }
+
+/// Caller-side middleware (see §2.2).
+pub fn with_hooks<F, R>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> R
+where F: FnOnce() -> R;
+
+pub fn with_hooks_result<T, E, F>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> Result<T, E>
+where T: Serialize, E: Display, F: FnOnce() -> Result<T, E>;
 ```
 
 Each `fire_*` call walks hooks in **registration order**. After the
@@ -97,6 +104,41 @@ bus.fire_after(HookPoint::MemoryFoldAdd,
 
 That's the entire wire-up. No changes to `MemoryFold`. No new
 dependency on `conduit::hooks` from inside the primitive.
+
+### 2.2 Middleware helpers — `with_hooks` / `with_hooks_result`
+
+The three-call pattern above is the contract; collapsing it into
+one call is sometimes ergonomic, especially when the after-payload
+depends on the wrapped call's `Result`. Two free helpers do this:
+
+```rust
+// Simple form: run an op, fire before/after around it. After's
+// payload mirrors the input (caller may amend via AuditLog's
+// post-mutation capture).
+let result = with_hooks(
+    &bus,
+    HookPoint::MemoryFoldAdd,
+    json!({ "key": k, "value": v }),
+    || memory.add(k, v),
+);
+
+// Result-aware form: tag the after-payload with the result.
+let r: Result<(), MyError> = with_hooks_result(
+    &bus,
+    HookPoint::MemoryFoldAdd,
+    json!({ "key": k, "value": v }),
+    || memory.try_add(k, v),
+);
+// after-payload is { "ok": true, "value": T } or { "ok": false, "error": String }.
+```
+
+Both helpers fire `before` and `after` even when `op` returns
+`Err`. That's the ADLC fail-open-for-audit pattern; the caller
+decides whether to surface the error.
+
+Don't use these for business-rule gates — wrap those at the call
+site directly (§5). The helpers are for the audit-grade wrapping
+pattern, not for enforcement.
 
 ---
 
@@ -270,9 +312,9 @@ let bus = HookBus::with_actor(
 // Register in order — transformation hooks first so audit sees the
 // post-transformation form.
 bus
-    .register(Arc::new(examples::redact_pii::RedactPii))
-    .register(Arc::new(examples::audit_log::AuditLog::new()))
-    .register(my_third_party_metric_hook);
+    .register(Arc::new(examples::redact_pii::RedactPii))             // transformer
+    .register(Arc::new(examples::audit_log::AuditLog::new()))         // side-effecting
+    .register(Arc::new(examples::counting::Counting::new()));         // observer
 ```
 
 The call site:
@@ -285,8 +327,30 @@ bus.fire_after(HookPoint::MemoryFoldAdd, json!({ "ok": true }));
 ```
 
 Both `ops.jsonl` and the audit-log hook see the redacted
-`"from": "[REDACTED]"`. The third-party metric hook runs after
-both, on the post-redaction payload.
+`"from": "[REDACTED]"`. The `Counting` observer increments its
+per-(point, phase) counters — three patterns running side by side.
+A single hook position can hold any mix.
+
+---
+
+## 6.1 The three reference hook patterns
+
+| Pattern | Example | Reads payload? | Mutates payload? | Own I/O? |
+|---|---|---|---|---|
+| **Transformer** | `redact_pii::RedactPii` | yes | yes | no |
+| **Side-effecting** | `audit_log::AuditLog` | yes | no | yes (writes to file) |
+| **Observer** | `counting::Counting` | no | no | no (just bumps counters) |
+
+Most real hooks fall into one of these. A tracing span is an
+observer (records start/end times, no payload change). A
+secrets-store integration is a transformer (looks up keys in
+the payload, leaves resolved forms). A remote webhook uploader
+is side-effecting.
+
+`Counting`'s `Counters` handle is cloneable — hand it to your
+`/metrics` handler, tracing exporter, or test assertion code. The
+five named HookPoints are pre-populated so a snapshot returns a
+full table even before any wire-up has fired.
 
 ---
 
