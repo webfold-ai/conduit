@@ -1,0 +1,310 @@
+# Conduit hooks + middleware surface
+
+The build phase of the LangChain ADLC (May 9 2026) splits into
+**frameworks / runtimes / harnesses**, and the missing piece for the
+non-technical SME ring of builders is a hooks-and-middleware surface —
+a uniform way to insert business rules, audit, or transformation at
+the boundaries between primitives.
+
+This module is that surface.
+
+- **Primitives** stay unchanged (`MemoryFold`, `Telos`, `Switchyard`,
+  `webfold::document::DocumentCache`, `calamine_apeiron`). They don't
+  know it exists.
+- **The bus** (`conduit::hooks::HookBus`) lives at the *caller* side of
+  every primitive call site. The caller wraps a primitive call with
+  `fire_before` and `fire_after`. The bus walks registered hooks, lets
+  them mutate the payload, writes a record.
+- **Hooks** are `Send + Sync` trait objects (`Hook`). Two reference
+  implementations ship in this crate: `examples::audit_log::AuditLog`
+  and `examples::redact_pii::RedactPii`.
+
+The constraint that drove the design: the primitives are off-limits.
+Every wire-up is a *caller-side wrapper*. That is what the ADLC gap
+requires and what the existing primitives' public APIs already permit.
+
+---
+
+## 1. The five named `HookPoint` variants
+
+Each variant maps 1-to-1 to a primitive. The names are the contract —
+`HookPoint::label()` returns the exact string the audit log captures,
+so renaming a variant is breaking.
+
+| Variant | Fires around | Caller-side pattern |
+|---|---|---|
+| `MemoryFoldAdd` | `MemoryFold::add` | wrap every `add(k, v)` between two `fire_*` calls |
+| `TelosDecision` | `Telos::decide` | wrap every `decide(input)` between two `fire_*` calls |
+| `SwitchyardRoute` | `Switchyard::route` | wrap every `route(upstream)` between two `fire_*` calls |
+| `CalamineLift` | `calamine_apeiron::lift` | wrap every `lift(file)` between two `fire_*` calls |
+| `DocumentCacheHit` | `webfold::document::DocumentCache::hit` | fire on every cache lookup (hit *or* miss — payload distinguishes) |
+| `Custom(&'static str)` | anything else | escape hatch for call-site-specific boundaries; the `&'static str` keeps log lines fixed-width |
+
+The wire-up to the existing primitives is **not applied in this
+pass**. Applying it requires touching each primitive's call sites —
+that's the next step, and it goes after the `conduit/src/hcom.rs`
+sangdb-drift fix lands (re-enable `hcom.rs` so `HookSink::Lorelake`
+becomes a real sink before putting audit logs through it). See the
+code comment on `HookSink::Lorelake`.
+
+---
+
+## 2. The contract
+
+```rust
+pub trait Hook: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn before(&self, ctx: &mut HookContext) -> Result<(), HookError>;
+    fn after(&self, ctx: &mut HookContext) -> Result<(), HookError>;
+}
+
+pub struct HookContext {
+    pub point: HookPoint,
+    pub payload: serde_json::Value,  // mutable; hooks may redact/transform
+    pub actor: String,               // who owns this bus: e.g. "syndesi.mcp"
+    pub ts_unix_ms: i64,             // stamped once per fire_*
+}
+
+pub struct HookBus { /* hooks: Vec<Arc<dyn Hook>>, writer: Arc<SinkWriter>, actor */ }
+impl HookBus {
+    pub fn new(sink: HookSink) -> Self;            // actor defaults to "system"
+    pub fn with_actor(sink: HookSink, actor: impl Into<String>) -> Self;
+    pub fn register(&mut self, h: Arc<dyn Hook>) -> &mut Self;
+    pub fn fire_before(&self, point: HookPoint, payload: Value);
+    pub fn fire_after (&self, point: HookPoint, payload: Value);
+}
+```
+
+Each `fire_*` call walks hooks in **registration order**. After the
+chain, the bus writes one record to its `HookSink` (or, for
+`BlackHole`, no record). The bus does not return a `Result` — see
+§5 for why.
+
+### 2.1 Caller-side pattern
+
+```rust
+let bus: Arc<HookBus> = Arc::new(HookBus::with_actor(
+    HookSink::Jsonl("/var/log/conduit/hooks.jsonl".into()),
+    "syndesi.mcp",
+));
+
+bus.fire_before(HookPoint::MemoryFoldAdd,
+                json!({ "key": k, "value": v }));
+memory.add(k, v);                          // primitive unchanged
+bus.fire_after(HookPoint::MemoryFoldAdd,
+               json!({ "key": k, "ok": true }));
+```
+
+That's the entire wire-up. No changes to `MemoryFold`. No new
+dependency on `conduit::hooks` from inside the primitive.
+
+---
+
+## 3. The audit-log format
+
+Default sink: `HookSink::Jsonl(path)`. One line per `fire_*` call.
+Each line is a JSON object with this exact key set:
+
+```json
+{
+  "phase": "before",
+  "point": "MemoryFoldAdd",
+  "actor": "syndesi.mcp",
+  "ts_unix_ms": 1746803200000,
+  "hook_names": ["redact_pii", "audit_log"],
+  "failed_hooks": [],
+  "payload": { "key": "k1", "value": "v1" }
+}
+```
+
+Field semantics:
+
+- **`phase`** — `"before"` or `"after"`. Distinct from the
+  `HookPoint` variant — the same `MemoryFoldAdd` point fires in
+  both phases around a single primitive call.
+- **`point`** — the result of `HookPoint::label()`. For the five
+  named variants this is exactly the variant name; for
+  `Custom("foo")` it is `"Custom(foo)"`.
+- **`actor`** — the string passed to `HookBus::with_actor`. The
+  bus carries one actor for its whole lifetime.
+- **`ts_unix_ms`** — UTC unix epoch in milliseconds. Stamped once
+  at the moment the context is built (before hooks run), so the
+  `before`/`after` records around a single primitive call have
+  visibly different timestamps.
+- **`hook_names`** — every registered hook that ran, in order.
+- **`failed_hooks`** — subset of `hook_names` whose `before` or
+  `after` returned `Err`.
+- **`payload`** — the payload as it stood when the chain ended
+  (post any mutations hooks applied). For a `RedactPii` hook
+  registered first, this is the **redacted** form.
+
+Renaming or removing fields is breaking. Adding fields is fine.
+
+### 3.1 Rotation
+
+The bus rotates when the JSONL file crosses **100 MB** (single-step:
+`<name>` becomes `<name>.1`). Sufficient for the audit-log shape;
+host `logrotate(8)` / `journald` handle further history.
+
+The same threshold applies independently to the `AuditLog` example
+hook (`conduit::hooks::examples::audit_log`), which writes to
+`/var/log/conduit/hooks.jsonl` (or `$CONDUIT_HOOK_LOG`).
+
+### 3.2 Sinks
+
+| Variant | Behavior |
+|---|---|
+| `Jsonl(PathBuf)` | default; rotates at 100 MB; parent dirs created |
+| `Lorelake(())` | **placeholder** — see `conduit/src/hcom.rs` (disabled for sangdb drift). eprintln's every record. Re-enable hcom.rs and replace the placeholder arm to wire records into the Lorelake event ledger. |
+| `BlackHole` | discards; tests use this when they want hook behavior but not sink output |
+
+---
+
+## 4. Registering a hook (third-party pattern)
+
+A third-party crate registers any `Hook` implementation:
+
+```rust
+use conduit::hooks::{Hook, HookContext, HookError, HookBus};
+use std::sync::Arc;
+
+pub struct CountHook { pub counter: Arc<AtomicU64> }
+
+impl Hook for CountHook {
+    fn name(&self) -> &'static str { "count" }
+    fn before(&self, _ctx: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+    fn after (&self, ctx: &mut HookContext) -> Result<(), HookError> {
+        self.counter.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+// In the third-party init code:
+let counter = Arc::new(AtomicU64::new(0));
+bus.register(Arc::new(CountHook { counter: counter.clone() }));
+```
+
+### 4.1 Ordering matters
+
+Hooks run in **registration order**. Convention: register
+**transformation** hooks (e.g. `RedactPii`) **before** side-effecting
+hooks (e.g. `AuditLog`). That way the audit line observes the
+post-redaction form.
+
+### 4.2 Hooks are `Send + Sync`
+
+A `Hook` impl can be shared across threads by cloning the
+`Arc<dyn Hook>`. The bus takes the same `Arc` in every fire cycle.
+The bus's sink writer holds its open file inside a `Mutex` — no
+interleaving of partial lines.
+
+---
+
+## 5. Failure modes
+
+Hook errors **do not propagate** to the caller of `fire_*`. The
+method has no `Result` return — it cannot fail from the caller's
+view. Failed hooks are:
+
+1. Logged to `stderr` via `eprintln!` — every hook failure leaves
+   an operator-visible trace.
+2. Recorded in the audit log under the `failed_hooks` array on
+   that record.
+3. Skipped — **but later hooks still run**. (Tests assert this.
+   See `src/hooks.rs::tests::hook_returning_err_does_not_break_fire_after`.)
+4. The primitive call is **never** affected — `fire_*` doesn't
+   even know whether it's been called around a real primitive or
+   not.
+
+This is the ADLC "fail open for audit" pattern. The reasoning:
+
+- **The caller is a long-lived primitive call** (`memory.add(k, v)`
+  might take seconds). Aborting it because an *audit* hook
+  misbehaved would couple runtime correctness to log pipeline
+  liveness — a fragile arrangement.
+- **Compliance audits want to know** that an event happened, not
+  that audit hooks succeeded. The `failed_hooks` array lets a
+  consumer alert on hook failures without coupling the call graph.
+
+If a hook is intended to **enforce a business rule** (e.g. "reject
+`MemoryFold::add` calls whose payload contains an unauthorized
+key"), the right pattern is **not** to wire it through `HookBus`'s
+advisory hooks. Wire it directly at the call site:
+
+```rust
+bus.fire_before(HookPoint::MemoryFoldAdd, json!({ ... }));
+if !enforce_business_rule(&payload) {   // direct call, NOT a Hook
+    return Err(ConduitError::Unauthorized);
+}
+memory.add(k, v);
+bus.fire_after(HookPoint::MemoryFoldAdd, json!({ ... }));
+```
+
+The split is intentional:
+
+- **Advisory hooks** (`Hook::before`/`Hook::after`) — observation,
+  audit, transformation of an already-passing call. Fail-open.
+- **Business rules** — direct calls at the call site, returning
+  `Result`. Fail-closed (the caller's choice).
+
+This keeps the audit-fail-open pattern from being accidentally
+weaponized to bypass a rule. The audit log records the business
+rule's decision via its own `HookPoint::Custom("business_rule")`
+fire, separately from the rule itself.
+
+---
+
+## 6. Worked example: MemoryFold add
+
+Suppose the SME wants to log every `MemoryFold::add` call to a
+compliance archive and redact emails before they reach the log.
+The setup is:
+
+```rust
+use conduit::hooks::{examples, HookBus, HookPoint, HookSink};
+
+let bus = HookBus::with_actor(
+    HookSink::Jsonl("/var/log/conduit/ops.jsonl".into()),
+    "syndesi.mcp",
+);
+// Register in order — transformation hooks first so audit sees the
+// post-transformation form.
+bus
+    .register(Arc::new(examples::redact_pii::RedactPii))
+    .register(Arc::new(examples::audit_log::AuditLog::new()))
+    .register(my_third_party_metric_hook);
+```
+
+The call site:
+
+```rust
+bus.fire_before(HookPoint::MemoryFoldAdd,
+                json!({ "from": "alice@example.com", "msg": "hi" }));
+memory.add(k, v);
+bus.fire_after(HookPoint::MemoryFoldAdd, json!({ "ok": true }));
+```
+
+Both `ops.jsonl` and the audit-log hook see the redacted
+`"from": "[REDACTED]"`. The third-party metric hook runs after
+both, on the post-redaction payload.
+
+---
+
+## 7. What this pass did *not* do
+
+- **No primitive was modified.** Confirmed against the
+  `MemoryFold` / `Telos` / `Switchyard` / `webfold` /
+  `calamine-apeiron` source trees: this crate has no `pub use`
+  edges into them, no `[dependencies]` on them, and the primitives'
+  public APIs are unchanged.
+- **`conduit/src/artifact.rs` and `conduit/src/hcom.rs` were not
+  re-enabled.** They stay commented out in `lib.rs` per the
+  sangdb-drift blocker (separate task).
+- **`HookSink::Lorelake` is a placeholder.** It writes its records
+  to `eprintln!` and returns. Real wiring depends on
+  `conduit/src/hcom.rs` being buildable, which depends on the
+  `sangdb` API-drift fix.
+- **The five named primitives are not yet wired.** The hook
+  surface exists; the call sites in
+  `MemoryFold::add`/`Telos::decide`/etc. are still bare. That's
+  the next task — gated on the hcom fix above.
