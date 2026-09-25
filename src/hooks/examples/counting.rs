@@ -23,7 +23,11 @@ pub enum HookEvent {
 }
 
 impl HookEvent {
+    #[allow(dead_code)]
     fn as_str(self) -> &'static str {
+        // Test/debug helper. The serialization path uses the derived
+        // Serialize; this exists for ergonomic log messages / explicit
+        // string construction in tests.
         match self {
             HookEvent::Before => "before",
             HookEvent::After => "after",

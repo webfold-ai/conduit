@@ -4,4 +4,5 @@
 
 pub mod audit_log;
 pub mod counting;
+pub mod record;
 pub mod redact_pii;

@@ -492,6 +492,55 @@ where
     result
 }
 
+/// `with_hooks` that ALSO catches panics from `op` and emits an
+/// after-payload with `panic: true` plus the panic message instead
+/// of letting the panic unwind further. Returns `std::thread::Result`
+/// so the caller can decide whether to surface the panic or treat
+/// it as a soft failure.
+///
+/// Use this in long-lived runtimes (an agent harness, a server
+/// loop) where one agent's panic shouldn't take down the runtime.
+/// Don't use it to *hide* bugs — a panic in the wrapped op is a real
+/// bug; this helper just keeps the runtime running long enough for
+/// the audit log to capture it.
+pub fn with_hooks_panic_safe<F, R>(
+    bus: &HookBus,
+    point: HookPoint,
+    payload: Value,
+    op: F,
+) -> std::thread::Result<R>
+where
+    F: FnOnce() -> R + std::panic::UnwindSafe,
+    R: Serialize,
+{
+    bus.fire_before(point.clone(), payload.clone());
+    let result = std::panic::catch_unwind(op);
+    let after_payload = match &result {
+        Ok(value) => serde_json::json!({ "ok": true, "value": value }),
+        Err(panic_any) => {
+            let msg = panic_message(panic_any);
+            serde_json::json!({
+                "ok": false,
+                "panic": true,
+                "message": msg,
+            })
+        }
+    };
+    bus.fire_after(point, after_payload);
+    result
+}
+
+/// Extract a printable message from a `Box<dyn Any>` panic payload.
+fn panic_message(panic_any: &Box<dyn std::any::Any + Send + 'static>) -> String {
+    if let Some(s) = panic_any.downcast_ref::<&'static str>() {
+        (*s).to_string()
+    } else if let Some(s) = panic_any.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        String::from("<panic with non-string payload>")
+    }
+}
+
 impl std::fmt::Debug for HookBus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HookBus")
@@ -930,5 +979,266 @@ mod tests {
         assert_eq!(lines[1]["payload"]["error"], "busy");
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_panic_safe_returns_ok_when_op_completes() {
+        let path = fresh_jsonl_path("panic_safe_ok");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
+
+        let r = with_hooks_panic_safe(
+            &bus,
+            HookPoint::MemoryFoldAdd,
+            json!({"k": "v"}),
+            || 7_u32,
+        );
+        assert_eq!(r.unwrap(), 7);
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["phase"], "before");
+        assert_eq!(lines[1]["phase"], "after");
+        assert_eq!(lines[1]["payload"]["ok"], true);
+        assert_eq!(lines[1]["payload"]["value"], 7);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_panic_safe_catches_panic_and_emits_panic_marker() {
+        let path = fresh_jsonl_path("panic_safe_catches");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
+
+        // Wrap in AssertUnwindSafe since the closure isn't naturally UnwindSafe.
+        let r = with_hooks_panic_safe(
+            &bus,
+            HookPoint::MemoryFoldAdd,
+            json!({"k": "v"}),
+            std::panic::AssertUnwindSafe(|| -> u32 {
+                panic!("agent blew up");
+            }),
+        );
+        assert!(r.is_err());
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2, "both before AND after fire on panic");
+        assert_eq!(lines[1]["payload"]["ok"], false);
+        assert_eq!(lines[1]["payload"]["panic"], true);
+        let msg = lines[1]["payload"]["message"].as_str().expect("message is str");
+        assert!(msg.contains("agent blew up"), "panic message propagated, got: {}", msg);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn with_hooks_panic_safe_distinguishes_op_returning_ok_from_op_returning_panic() {
+        // Sanity: returning Ok(.) and returning a panic produce
+        // different after-payloads.
+        let path_ok = fresh_jsonl_path("panic_safe_branch_ok");
+        let path_panic = fresh_jsonl_path("panic_safe_branch_panic");
+
+        let bus_ok = HookBus::with_actor(HookSink::Jsonl(path_ok.clone()), "test");
+        let bus_panic = HookBus::with_actor(HookSink::Jsonl(path_panic.clone()), "test");
+
+        let _ = with_hooks_panic_safe(
+            &bus_ok,
+            HookPoint::MemoryFoldAdd,
+            json!({}),
+            || 42_u32,
+        );
+        let _ = with_hooks_panic_safe(
+            &bus_panic,
+            HookPoint::MemoryFoldAdd,
+            json!({}),
+            std::panic::AssertUnwindSafe(|| -> u32 { panic!("!") }),
+        );
+
+        let lines_ok = read_jsonl_lines(&path_ok);
+        let lines_panic = read_jsonl_lines(&path_panic);
+        assert_eq!(lines_ok[1]["payload"]["ok"], true);
+        assert_eq!(lines_ok[1]["payload"]["value"], 42);
+        assert!(lines_ok[1]["payload"].get("panic").is_none());
+
+        assert_eq!(lines_panic[1]["payload"]["ok"], false);
+        assert_eq!(lines_panic[1]["payload"]["panic"], true);
+
+        let _ = fs::remove_file(&path_ok);
+        let _ = fs::remove_file(&path_panic);
+    }
+
+    #[test]
+    fn large_payload_round_trips_through_serialization() {
+        // 100 KB string payload. The bus serializes, writes to disk,
+        // and a fresh read+parse recovers the same shape.
+        let path = fresh_jsonl_path("large");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
+        let big: String = (0..100_000).map(|i| (b'a' + ((i % 26) as u8)) as char).collect();
+        bus.fire_before(HookPoint::MemoryFoldAdd, json!({ "data": big.clone() }));
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["payload"]["data"].as_str().unwrap().len(), 100_000);
+        assert_eq!(lines[0]["payload"]["data"], big);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unicode_actor_round_trips_through_serialization() {
+        let path = fresh_jsonl_path("unicode_actor");
+        // Mix of CJK, Greek, emoji, and combining marks.
+        let actor = "中文.αβγ.🎉.caf\u{300}e";
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), actor);
+        bus.fire_before(HookPoint::DocumentCacheHit, json!({"key": "k"}));
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["actor"], actor);
+        // Determinism check: re-read is byte-equal.
+        let s = fs::read_to_string(&path).unwrap();
+        assert!(s.contains(actor), "raw bytes contain the unicode actor");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn concurrent_fires_across_threads_all_records_persist() {
+        // 8 threads × 25 fires each. The bus's Mutex<...> serializes
+        // the writes so records don't interleave mid-line.
+        let path = fresh_jsonl_path("concurrent");
+        let bus = std::sync::Arc::new(HookBus::with_actor(
+            HookSink::Jsonl(path.clone()),
+            "syndesi.mcp",
+        ));
+
+        let handles: Vec<_> = (0..8)
+            .map(|tid| {
+                let bus = bus.clone();
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        bus.fire_before(
+                            HookPoint::MemoryFoldAdd,
+                            json!({ "tid": tid, "i": i }),
+                        );
+                    }
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 200, "8 threads × 25 fires = 200 records");
+
+        // Each (tid, i) appears exactly once.
+        let mut seen = std::collections::HashSet::new();
+        for l in &lines {
+            let key = (l["payload"]["tid"].as_u64().unwrap(), l["payload"]["i"].as_u64().unwrap());
+            assert!(seen.insert(key), "duplicate record for {:?}", key);
+        }
+        assert_eq!(seen.len(), 200);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn bus_clone_shares_hooks_and_sink() {
+        // Constructing one bus and cloning its Arc produces two
+        // handles over the same HookBus instance. Both fire to
+        // the same sink.
+        let path = fresh_jsonl_path("clone");
+        let bus = std::sync::Arc::new(HookBus::with_actor(
+            HookSink::Jsonl(path.clone()),
+            "shared",
+        ));
+        let bus_b = bus.clone();
+        bus.fire_before(HookPoint::MemoryFoldAdd, json!({"from": "a"}));
+        bus_b.fire_after(HookPoint::MemoryFoldAdd, json!({"from": "b"}));
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["payload"]["from"], "a");
+        assert_eq!(lines[1]["payload"]["from"], "b");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn empty_object_payload_writes_a_record() {
+        let path = fresh_jsonl_path("empty_object");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
+        bus.fire_before(HookPoint::MemoryFoldAdd, json!({}));
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["payload"], json!({}));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn deep_nested_payload_preserves_shape() {
+        let path = fresh_jsonl_path("nested");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
+        bus.fire_before(
+            HookPoint::MemoryFoldAdd,
+            json!({
+                "null_field": null,
+                "arr": [1, 2, ["a", "b"]],
+                "nested": { "k": { "kk": true } }
+            }),
+        );
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["payload"]["null_field"], serde_json::Value::Null);
+        assert_eq!(lines[0]["payload"]["arr"][2][0], "a");
+        assert_eq!(lines[0]["payload"]["nested"]["k"]["kk"], true);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn custom_hookpoint_with_special_chars_round_trips() {
+        // The label() of a Custom(...) point surrounds the name in parens.
+        // Make sure names with `/` and `.` survive — those are common in
+        // runtime-namespaced identifiers.
+        let path = fresh_jsonl_path("custom_label");
+        let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
+        bus.fire_before(
+            HookPoint::Custom("syndesi/runtime/call"),
+            json!({"x": 1}),
+        );
+
+        let lines = read_jsonl_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["point"], "Custom(syndesi/runtime/call)");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn registered_hook_count_reflects_registrations() {
+        let mut bus = HookBus::new(HookSink::BlackHole);
+        assert_eq!(bus.len(), 0);
+        assert!(bus.is_empty());
+        struct H0;
+        impl Hook for H0 {
+            fn name(&self) -> &'static str { "h0" }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+        }
+        struct H1;
+        impl Hook for H1 {
+            fn name(&self) -> &'static str { "h1" }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+        }
+        bus.register(Arc::new(H0));
+        bus.register(Arc::new(H1));
+        assert_eq!(bus.len(), 2);
+        assert_eq!(bus.hook_names(), vec!["h0".to_string(), "h1".to_string()]);
     }
 }

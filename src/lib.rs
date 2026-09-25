@@ -11,5 +11,4 @@ pub mod client;
 pub mod codemode;
 pub mod federation;
 pub mod hooks;
-pub mod http_client;
 // pub mod hcom;
