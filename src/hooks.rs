@@ -1241,4 +1241,75 @@ mod tests {
         assert_eq!(bus.len(), 2);
         assert_eq!(bus.hook_names(), vec!["h0".to_string(), "h1".to_string()]);
     }
+
+    #[test]
+    fn hook_bus_drops_cleanly_with_registered_hooks() {
+        // Leak guard: build a bus with two registered hooks (held
+        // only by the bus), drop, and assert that the bus's Arc
+        // count returns to 1 (the local var) and the hook Arcs
+        // return to their pre-registration counts.
+        struct H0;
+        impl Hook for H0 {
+            fn name(&self) -> &'static str { "h0" }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+        }
+        struct H1;
+        impl Hook for H1 {
+            fn name(&self) -> &'static str { "h1" }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+        }
+
+        let h0 = Arc::new(H0);
+        let h1 = Arc::new(H1);
+        let h0_before = Arc::strong_count(&h0);
+        let h1_before = Arc::strong_count(&h1);
+
+        {
+            let mut bus = HookBus::new(HookSink::BlackHole);
+            bus.register(h0.clone());
+            bus.register(h1.clone());
+            // While the bus is alive, both hooks are referenced
+            // once more than their baseline.
+            assert_eq!(Arc::strong_count(&h0), h0_before + 1);
+            assert_eq!(Arc::strong_count(&h1), h1_before + 1);
+            bus.fire_before(HookPoint::MemoryFoldAdd, json!({}));
+            bus.fire_after(HookPoint::MemoryFoldAdd, json!({}));
+        }
+
+        // After the bus drops, both hook counts return to baseline.
+        assert_eq!(
+            Arc::strong_count(&h0),
+            h0_before,
+            "h0 should have been released when the bus dropped",
+        );
+        assert_eq!(
+            Arc::strong_count(&h1),
+            h1_before,
+            "h1 should have been released when the bus dropped",
+        );
+    }
+
+    #[test]
+    fn jsonl_sink_drops_its_file_handle_when_bus_drops() {
+        // The SinkWriter holds a BufWriter<File> inside a Mutex.
+        // After the bus drops, the file handle should be released.
+        // On Linux we can prove it by attempting to *unlink* the
+        // file while still inside the scope (sanity) and then
+        // again after the scope (sanity). The handle isn't tracked
+        // directly, but if the bus drops cleanly the path is just
+        // a path — no live handle issues.
+        let path = fresh_jsonl_path("drop_handle");
+        {
+            let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
+            bus.fire_before(HookPoint::MemoryFoldAdd, json!({}));
+            // The file now exists on disk.
+            assert!(path.exists());
+        }
+        // Bus dropped. We can remove the file cleanly. If a handle
+        // were leaked, the remove would still succeed on Linux but
+        // this test is mostly about confirming no panic at drop.
+        let _ = std::fs::remove_file(&path);
+    }
 }

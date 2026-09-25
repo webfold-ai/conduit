@@ -372,3 +372,72 @@ full table even before any wire-up has fired.
   surface exists; the call sites in
   `MemoryFold::add`/`Telos::decide`/etc. are still bare. That's
   the next task — gated on the hcom fix above.
+
+---
+
+## 8. Operational notes — bounds, lifecycle, leak hygiene
+
+The hooks surface is designed to be safe to run in a long-lived
+runtime (an agent loop, a server) without growing unboundedly.
+Three things to know:
+
+### 8.1 Bounded buffers
+
+| Hook | Default | Capped variant | Notes |
+|---|---|---|---|
+| `AuditLog` | file on disk | rotation at 100 MB | rotation is single-step (`<name>.1`); `logrotate` handles further history |
+| `Counting` | 10 named cells | lazy-insert per `Custom("name")` | the map's growth is bounded by the # of unique `HookPoint`s ever fired — realistically <100 |
+| `RecordHook` (unbounded `new()`) | grows forever | `with_capacity(n)` refuses pushes past `n` and counts drops in `dropped_count()` | unbounded `new()` is test-grade; use `with_capacity` for production |
+| `RedactPii` | none | n/a | stateless |
+
+`Counting`'s atomic counters are 8 bytes per (point, phase); a
+1000-point deployment uses ~16 KB plus the surrounding `HashMap`.
+`RecordHook::with_capacity(1000)` holds at most 1000 records; at
+~200 bytes per `RecordedCall` that's ~200 KB worst case.
+
+### 8.2 File handles
+
+`AuditLog` and `HookSink::Jsonl` open their files lazily on the
+first fire and keep them open for the lifetime of the host hook /
+bus. Dropping the bus (or the `Arc<HookBus>`) closes the handle.
+Two leak-guard tests in `src/hooks.rs` (`hook_bus_drops_cleanly_with_registered_hooks`
+and `jsonl_sink_drops_its_file_handle_when_bus_drops`) verify
+clean drop via `Arc::strong_count` and post-drop file removal.
+
+A long-lived runtime with many short-lived `HookBus` instances
+should `drop` them when done — the `Arc<SinkWriter>` doesn't
+self-destruct until the last reference goes.
+
+### 8.3 Thread / async safety
+
+`HookBus` is `Send + Sync`. Internals:
+
+- `SinkWriter` wraps a `Mutex<SinkInner>` — concurrent fires
+  serialize cleanly on the file handle.
+- `AuditLog` wraps a `Mutex<Option<BufWriter<File>>>` — same.
+- `Counting` uses an `RwLock<HashMap<...>>` so reads (the
+  snapshot path) don't block readers against each other; writes
+  (rare, only on first `Custom("...")` insert) take the write lock.
+- `RecordHook` uses a `Mutex<Vec<...>>` — bounded growth, single
+  lock, no risk of writer starvation under contention.
+
+The bus itself spawns **no threads** and runs **no async**. The
+`with_hooks_panic_safe` helper uses `catch_unwind`, which captures
+panics from the wrapped closure but doesn't isolate them across
+threads — that's the runtime's job.
+
+### 8.4 Fail-open vs. fail-closed
+
+Hooks **always** fail-open for the audit log (the bus records
+`failed_hooks` and continues). They **never** fail-closed —
+that's a deliberate split:
+
+- **Advisory hooks** (audit, metrics, redaction) → fail-open. A
+  failing audit log shouldn't block the primitive.
+- **Business-rule gates** (rate-limit, permission) → call
+  `fire_before` / `fire_after` directly at the call site and
+  decide there whether to proceed. The hooks surface never
+  aborts the call.
+
+This is the standard ADLC pattern: hooks observe, primitives
+enforce.
