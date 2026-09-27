@@ -1,14 +1,157 @@
-# conduit
+# Conduit
 
-Resource/context aggregation middleware between agent runtimes and the model (MCP federation, hcom, artifact server, wiki/context/ARD) — feeds hub and telos Ptyktos primitives underneath.
+Conduit is the Rust integration layer between agent runtimes and tools, skills,
+and context services. It combines the former `agent-skill` adapter crate with
+MCP federation, a generic HTTP tool registry, code mode, hooks, and the existing
+Ptyktos artifact/context surfaces.
 
-## What it is
+## Capabilities
 
-conduit is part of the Ptyktos substrate — a Rust-native stack extracted from
-the Ptyktos fold monorepo and now published as a stand-alone crate.
+| Capability | Module | State |
+|---|---|---|
+| Local MCP tools over stdio | `federation`, `client` | Implemented |
+| HTTP tool endpoints, searchable catalog, credential injection, call receipts | `tool_registry`, `catalog_server` | Hosted service |
+| Ptyktos skill/schema adapters (Addy Osmani, Hallmark, Matt Pocock, ECC, System Design Primer) | `agent_skill` | Folded into this crate |
+| TypeScript code mode over a tool catalog | `codemode` | Implemented |
+| Caller-side hooks, audit records, redaction examples | `hooks` | Implemented |
+| Artifact server and hcom event ledger | `artifact`, `hcom` | Source retained; exports temporarily disabled while the `bedrock`/SangDB dependency is incompatible |
 
+## Hosted catalog
 
-$LIBRS_DOC
+Run the hosted Conduit catalogue with `cargo run --release --bin catalog_server`.
+Use the `conduit` binary as the API-facing CLI after setting
+`PTYKTOS_API_URL` and `PTYKTOS_API_KEY`; it supports catalog and provider
+discovery, catalog calls,
+skills, server CLI runs, and usage lookup.
+`conduit discover` lists common agent CLIs found on `PATH`; `conduit local <binary> [args...]`
+runs a local executable directly without a shell or API key.
+It serves tool definitions and skill documents on `CONDUIT_BIND` (default
+`127.0.0.1:8181`). `ptyktos-api` aggregates the service at `/v1/catalog` and
+`/v1/skills`, authenticates callers, applies its plan gate, and records usage.
+
+Set `CONDUIT_SERVICE_TOKEN` for the API-to-catalog read/call surface and a
+different `CONDUIT_ADMIN_TOKEN` for catalog management. Definitions persist in
+`CONDUIT_CATALOG_PATH`; skill documents persist in `CONDUIT_SKILLS_PATH`.
+Upstream credentials are encrypted with ChaCha20-Poly1305 and persisted in
+`CONDUIT_CREDENTIALS_PATH`; configure `CONDUIT_MASTER_KEY_HEX` as 32 random
+bytes encoded in hex. Back up that key with the encrypted credential file.
+Generate a key with `openssl rand -hex 32`.
+`CONDUIT_CREDENTIALS_JSON` remains available for environment-managed shared
+credentials. Keep the service on a private network behind `ptyktos-api`; the API
+process needs matching `CONDUIT_CATALOG_URL` and `CONDUIT_SERVICE_TOKEN`.
+
+Admin API:
+
+- `POST /v1/admin/catalog` with one `HttpTool` JSON object; `DELETE /v1/admin/catalog/{id}`.
+- `POST /v1/admin/catalog/import` with `{"tools":[...]}` to validate and load up to 5,000 provider tools atomically.
+- `POST /v1/admin/catalog/openapi` with `{provider, category, tenant_id?, base_url?, credential?, additional_credentials?, spec}` to import OpenAPI operations.
+- `GET /v1/admin/catalog/sources/apis-guru?q=...&limit=25` to search the maintained APIs.guru directory, and `POST /v1/admin/catalog/sources/apis-guru/import` with `{api_id, version, category?, tenant_id?, credential?, additional_credentials?}` to import a selected version. Automatic directory imports require the OpenAPI document to declare a CC0 license.
+  Imports JSON, URL-encoded forms, multipart, plain text, and XML request bodies. Represent a multipart upload inside `body` as `{ "$file": { "filename": "report.pdf", "content_type": "application/pdf", "base64": "JVBERi0..." } }`; decoded files total at most 32 MiB per call.
+- OAuth bindings can be connected by an authenticated customer through
+  `POST /v1/catalog/oauth/start` on Ptyktos API, which returns an authorization
+  URL. Configure `CONDUIT_OAUTH_REDIRECT_URI` as the public
+  `https://<api-host>/v1/catalog/oauth/callback`; the callback is proxied back to
+  Conduit and stores returned tokens in the encrypted tenant credential store.
+  The CLI `conduit login <tool-id> <credential-name>` starts this flow and opens
+  the provider authorization URL in the system browser when available.
+- `POST /v1/admin/bundles` with `{skill, tools, credentials}` to register a skill and its tools/credentials as one transaction.
+- `POST /v1/admin/memberships` with `{tenant_id, member_id, role, tool_ids}`; delete with `DELETE /v1/admin/memberships/{tenant}/{member}`.
+- `POST /v1/admin/cli` with a `CliTool` JSON object; `DELETE /v1/admin/cli/{id}`.
+- `POST /v1/skills` with `{name, description, content, tenant_id}`; `DELETE /v1/skills/{name}`.
+- `POST /v1/admin/credentials/{tenant}/{name}` with `{"value":"..."}`; use `_shared` for a shared provider key. `DELETE` the same path to revoke it.
+
+Internal read/call API:
+
+- `POST /mcp` supports MCP initialize, ping, tools/list, and tools/call. Initialize returns `Mcp-Session-Id`; subsequent requests can use it to bind a session to the authenticated tenant/member.
+- `GET /mcp` opens the session event stream and replays events after `Last-Event-ID`; `DELETE /mcp` closes that session. The stream retains the latest 1,000 events per live session.
+- OAuth authorization handoffs persist encrypted in `CONDUIT_OAUTH_STATE_PATH` (default `./data/oauth-state.enc.json`) and survive service restarts.
+- `GET /v1/catalog?q=...&category=...&provider=...`, `GET /v1/catalog/{id}`,
+  `POST /v1/catalog/{id}/call` with `{query, body}`.
+- `GET /v1/providers` lists providers visible to the authenticated tenant with
+  tool counts and categories.
+- `GET /v1/cli`, `POST /v1/cli/{id}/run` with `{args:[...]}`; admin-authenticated
+  `GET /v1/admin/runs` returns bounded server-run receipts.
+- Admin-authenticated `GET /v1/admin/calls` returns persisted HTTP call receipts;
+  `GET /v1/admin/credentials/health` reports configured/missing/expired bindings
+  without returning secret values or making provider calls. `POST
+  /v1/admin/credentials/probe` explicitly probes a read-only GET tool, suppresses
+  its response body, and persists any OAuth refresh; upstream requests may incur
+  provider charges.
+- `GET /v1/skills?q=...`, `GET /v1/skills/{name}`.
+
+Server CLI tools are disabled until `CONDUIT_CLI_ALLOWLIST_JSON` maps operator
+approved IDs to absolute executable paths (for example
+`{"stripe":"/usr/local/bin/stripe"}`). A tool references an allowlisted ID,
+never an arbitrary path, and must declare `allowed_arg_prefixes` for the
+permitted subcommands. Runs avoid a shell, clear inherited environment,
+inject only named encrypted credentials, cap arguments/output, enforce a
+timeout, and persist an audit receipt.
+
+OpenAPI ingestion supports GET/POST/PUT/PATCH/DELETE operations, including
+declared path parameters. Their call arguments use `{path:{...},query:{...},body:...}`.
+Set `x-price-micros` on operations for price metadata, and provide credential
+bindings during import when the provider requires authentication. This imports
+operator-provided OpenAPI documents and the APIs.guru directory. Directory search is live; import is restricted to specs declaring CC0 so catalogue operators can publish the resulting tools.
+
+Credential bindings support `env`, `cli_auth`, `secret_file`, and `oauth`.
+OAuth credentials are JSON objects containing `refresh_token` and may include
+`access_token` plus `expires_at_unix`. An `oauth` binding names a `token_url`
+and optional stored client ID/secret credential names. Expired access tokens
+refresh under a single-flight lock; rotated refresh tokens and expiry are
+written back to the encrypted credential store. OAuth registration requires
+`CONDUIT_MASTER_KEY_HEX`.
+
+Tenant-owned entries use `tenant_id`; the API derives the tenant from the
+verified Ptyktos API key and forwards tenant and account identity in
+`x-ptyktos-tenant` and `x-ptyktos-member`. Entries without a tenant are shared.
+Membership roles are `owner`, `admin`, `member`, and `viewer`; optional
+`tool_ids` restrict non-owner/admin members to named tools. Set
+`CONDUIT_ENFORCE_MEMBERSHIP=true` to reject members that have not been
+provisioned. Without it, existing API deployments retain compatibility.
+
+Conduit publishes a Transport dialkey record when `CONDUIT_DIALKEY` is set.
+Set `CONDUIT_DIALKEY_IP` when the bind address is not the externally reachable
+address. `/health` reports service readiness and catalogue counts; admin-authenticated
+`/metrics` exposes uptime, call/failure totals, and credential-encryption status.
+To surface Conduit in Ptyktos OpsFold, set `PTYKTOS_API_URL` and
+`PTYKTOS_OPS_TOKEN` in Conduit, and the same `PTYKTOS_OPS_TOKEN` in the API.
+The API heartbeat receiver enforces the token whenever it is configured.
+
+The hosted service persists tool/skill definitions and encrypts managed
+credentials at rest. The Ptyktos API verifies caller identity, chooses the tenant from verified API-key
+metadata, enforces plan gates, and bills calls. Keep the service private: its
+tenant header is trusted from that authenticated API boundary. Tool definitions
+must come from trusted administrators and the deployment must enforce outbound
+network policy for registered URLs. The catalog ships with no vendor inventory;
+providers are added as `HttpTool` definitions.
+
+## Example
+
+```rust
+use conduit::tool_registry::{CredentialBinding, HttpTool, ToolRegistry};
+use serde_json::json;
+
+let mut registry = ToolRegistry::new();
+registry.set_credential("search-key", "secret-value");
+registry.register(HttpTool {
+    id: "search.web".into(), tenant_id: None, provider: "example".into(),
+    name: "Web search".into(), description: "Search public web pages".into(),
+    category: "research".into(), method: "GET".into(),
+    url: "https://api.example.test/search".into(),
+    query_parameters: vec!["q".into()], path_parameters: vec![], input_schema: json!({"type":"object"}),
+    request_content_type: None,
+    price_micros: 0,
+    credential: Some(CredentialBinding {
+        name: "search-key".into(), injector: "env".into(), secret_field: "access_token".into(),
+        token_url: None, authorization_url: None, scopes: vec![],
+        client_id_credential: None, client_secret_credential: None,
+        client_auth_method: None,
+        header: "authorization".into(), prefix: "Bearer ".into(), query_parameter: None,
+    }),
+    additional_credentials: vec![],
+})?;
+let matches = registry.search("web search", None);
+```
 
 ## Build
 
@@ -16,24 +159,9 @@ $LIBRS_DOC
 cargo build --release
 ```
 
-## Surfaces
+The skill adapter source now lives at `src/agent_skill/`; use
+`conduit::agent_skill` instead of the former standalone `agent_skill` package.
+The old checkout remains available as source history; remove it only after
+downstream imports are migrated.
 
-| Surface | Where |
-|---|---|
-| Crate root | `src/lib.rs` |
-| Binary (if any) | `src/bin/<bin>` |
-
-## Integration
-
-Pin via Cargo:
-
-```toml
-[dependencies]
-conduit = { path = "../conduit" }
-```
-
-Ptyktos substrate: crates.io: `conduit`
-
-## License
-
-SPDX: `MIT`. Ptyktos substrate (fold-extracted).
+SPDX: `MIT` for the Conduit service; the folded adapter crate was `MIT OR Apache-2.0`.
