@@ -511,6 +511,8 @@ fn registry_status(err: RegistryError) -> (StatusCode, Json<Value>) {
         RegistryError::Invalid(_) | RegistryError::InvalidArguments(_) => {
             error(StatusCode::BAD_REQUEST, err.to_string())
         }
+        RegistryError::SensitiveInput => error(StatusCode::UNPROCESSABLE_ENTITY, err.to_string()),
+        RegistryError::UnscreenedMedia => error(StatusCode::UNPROCESSABLE_ENTITY, err.to_string()),
         RegistryError::MissingCredential(_) => {
             error(StatusCode::FAILED_DEPENDENCY, err.to_string())
         }
@@ -1441,6 +1443,10 @@ async fn openapi_import(
                     .get("x-capability")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                pii_egress: match operation.get("x-pii-egress").and_then(Value::as_str) {
+                    Some("redact") => conduit::tool_registry::PiiEgress::Redact,
+                    _ => conduit::tool_registry::PiiEgress::Deny,
+                },
             });
         }
     }
@@ -3113,16 +3119,11 @@ async fn artifact_raw(
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
-    let body = json!({"artifactId": id});
-    match conduit::artifact::artifact_open_json(&body.to_string()) {
-        Ok(s) => {
-            let v: Value = serde_json::from_str(&s).unwrap_or_default();
-            let content = v.get("content").and_then(Value::as_str).unwrap_or("");
-            Ok(Response::builder()
-                .header("content-type", "application/octet-stream")
-                .body(axum::body::Body::from(content.to_string()))
-                .unwrap())
-        }
+    match conduit::artifact::content_for(&id, None, None) {
+        Ok((bytes, media_type)) => Ok(Response::builder()
+            .header("content-type", media_type)
+            .body(axum::body::Body::from(bytes))
+            .unwrap()),
         Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
     }
 }
@@ -3150,16 +3151,11 @@ async fn artifact_version_raw(
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
-    let body = json!({"artifactId": id, "versionId": v});
-    match conduit::artifact::artifact_open_json(&body.to_string()) {
-        Ok(s) => {
-            let v: Value = serde_json::from_str(&s).unwrap_or_default();
-            let content = v.get("content").and_then(Value::as_str).unwrap_or("");
-            Ok(Response::builder()
-                .header("content-type", "application/octet-stream")
-                .body(axum::body::Body::from(content.to_string()))
-                .unwrap())
-        }
+    match conduit::artifact::content_for(&id, Some(&v), None) {
+        Ok((bytes, media_type)) => Ok(Response::builder()
+            .header("content-type", media_type)
+            .body(axum::body::Body::from(bytes))
+            .unwrap()),
         Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
     }
 }

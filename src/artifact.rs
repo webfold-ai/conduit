@@ -1271,15 +1271,10 @@ pub fn content_for(
             .iter()
             .find(|file| file.path == path)
             .ok_or_else(|| format!("unknown artifact file: {path}"))?;
-        // Look up the blob directly via the meta record - sha256 is the blob key.
-        let content_ref = &file.content_ref;
-        let sha256 = content_ref
-            .rsplit('/')
-            .next()
-            .ok_or("artifact content ref missing")?;
+        // The blob is keyed directly by the file's sha256 (see commit_upload).
         let b64 = store
             .blobs
-            .get(&format!("blob:{}", sha256))
+            .get(&format!("blob:{}", file.sha256))
             .ok_or("artifact content missing")?;
         let bytes = base64_decode(b64).ok_or("artifact content decode failed")?;
         Ok((bytes, file.media_type.clone()))
