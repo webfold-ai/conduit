@@ -13,7 +13,6 @@ pub mod client;
 pub mod codemode;
 pub mod federation;
 pub mod hooks;
-pub mod a2a;
 pub mod task_bus;
 pub mod tool_registry;
 pub mod hcom;
