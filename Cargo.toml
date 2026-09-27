@@ -19,6 +19,10 @@ regex = "1"
 chrono = { version = "0.4", features = ["clock"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
+# Operately is the first real task_bus provider; the crate is generated at
+# build time from Operately's own api-catalog.json (see operately-sdk's own
+# doc comment) so this pin tracks that catalog snapshot, not hand-written code.
+operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", rev = "9f65a5a" }
 base64 = "0.22"
 transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
 # hashtrinity has its own canonical home — it is NOT a package inside
