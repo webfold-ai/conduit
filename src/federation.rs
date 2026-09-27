@@ -145,6 +145,14 @@ pub async fn call_federated_with_hooks(
     bus: &Arc<HookBus>,
 ) -> Option<Result<String, McpError>> {
     let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
+    // Business-rule check, wired directly at the call site per this crate's
+    // own documented convention (docs/HOOKS.md §5, client.rs's own header:
+    // "it does not decide policy... callers gate `tools/call` themselves") —
+    // deliberately NOT a `Hook` impl, since `HookBus` is advisory/fail-open by
+    // design and cannot block a call.
+    if let Err(e) = operately_gate().await {
+        return Some(Err(e));
+    }
     let upstream = &mut upstreams[entry.upstream_idx];
     let tool_name = entry.tool.name.clone();
     let result = dispatch_federated_with_hooks(
@@ -155,6 +163,50 @@ pub async fn call_federated_with_hooks(
     )
     .await?;
     Some(result)
+}
+
+/// Checks that the current working directory has a fresh harness recording an
+/// Operately (projects.tas.twn.network) task/project — by shelling out to
+/// `syndesi harness state`, the exact mechanism `~/.claude/hooks/harness-gate.sh`
+/// already uses for every Claude Code tool call. Reusing it here means a
+/// federated tool call is gated by the same cached signal a human session
+/// already is, rather than a second, divergent check.
+///
+/// Real, but deliberately narrow: this does NOT call the `projects-tas` MCP
+/// server itself. That check happens once, at `syndesi harness generate`
+/// time (see `harness/src/lib.rs`'s `Doc::operately_task` doc for why a live
+/// check from this codebase would require a credential this workspace's own
+/// machine floor forbids reading). This function only checks the cached
+/// field is present.
+///
+/// Fails OPEN (returns `Ok`) if `syndesi` is not on `PATH` or cannot run —
+/// conduit's federation path should not hard-depend on an external binary
+/// being installed in every environment it's embedded in. This mirrors the
+/// bash gate's own principle: "an unclassifiable payload must not be
+/// reported as checked... allow, but do not pretend."
+async fn operately_gate() -> Result<(), McpError> {
+    let cwd = std::env::current_dir()
+        .map_err(|e| McpError::Protocol(format!("operately gate: cwd unavailable: {e}")))?;
+    let output = tokio::process::Command::new("syndesi")
+        .arg("harness")
+        .arg("state")
+        .arg("--repo")
+        .arg(&cwd)
+        .output()
+        .await;
+    let Ok(output) = output else {
+        return Ok(());
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.contains("operately_task: MISSING") || stdout.contains("no harness for") {
+        return Err(McpError::Protocol(format!(
+            "federated tool call blocked: no Operately task/project reference for this \
+             session — run `syndesi harness generate \"<task>\" --operately-task <id>` first \
+             ({})",
+            stdout.lines().next().unwrap_or("no harness state output")
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
