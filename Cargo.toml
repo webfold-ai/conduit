@@ -22,7 +22,12 @@ ring = "0.17"
 # Operately is the first real task_bus provider; the crate is generated at
 # build time from Operately's own api-catalog.json (see operately-sdk's own
 # doc comment) so this pin tracks that catalog snapshot, not hand-written code.
-operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", rev = "9f65a5a" }
+# Pinned to fix/enum-forward-compat, not master: three real decode bugs (an
+# unrecognized enum value, and two fields the catalog mis-typed as plain
+# strings) surfaced testing against a live deployment and are fixed there —
+# see github.com/TWN-Systems/operately-rs/pull/1. Move this to a `rev` on
+# master once that merges.
+operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", branch = "fix/enum-forward-compat" }
 base64 = "0.22"
 transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
 # hashtrinity has its own canonical home — it is NOT a package inside
