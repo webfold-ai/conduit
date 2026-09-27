@@ -6,15 +6,17 @@
 //! `[task_bus write smoke test ...]` in the target project if this ever
 //! panics instead of completing.
 //!
-//! Known blocker as of this writing: `create` currently 500s
-//! (`"An unexpected error occurred"`) against projects.tas.twn.network for
-//! BOTH `type: project` and `type: space` — isolated via curl differential
-//! testing (explicit status vs. default status, project vs. space) to the
-//! shared `create_task/2` helper both branches call into
-//! (app/lib/operately_web/api/tasks.ex), not to task_bus's own request
-//! shape, which is now confirmed correct against that same source (`id` is
-//! the container's id, not a client-minted task id — the earlier 400/404s
-//! were task_bus bugs and are fixed; this 500 is not one of them).
+//! Full create → verify project attachment → set_status → delete cycle
+//! confirmed working end to end against projects.tas.twn.network. Getting
+//! here required two real fixes, both found by reading Operately's own
+//! source (app/lib/operately_web/api/tasks.ex and
+//! app/lib/operately/contextual_dates/contextual_date.ex), not by guessing:
+//! `id` in the create input is the container's id (project or space), not a
+//! client-minted task id; and the `contextual_date` scalar's `value` key —
+//! which looks read-only, since every read response echoes it back — is
+//! hard-required by `ContextualDate.parse_json/1`'s destructuring match on
+//! write, and omitting it threw an unhandled `MatchError` that surfaced as
+//! an opaque 500 with no indication of which field caused it.
 //!
 //! ```text
 //! OPERATELY_API_KEY=... OPERATELY_PROJECT_ID=ptyktos-platform-tracking-DVPQ6JFuQJuTDmcB3k6Pu0 \
