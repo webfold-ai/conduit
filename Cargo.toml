@@ -45,6 +45,16 @@ kleis = { path = "../kleis" }
 # the artifact bytes are recoverable via plain git checkout.
 memoryfold = { path = "../memoryfold" }
 
+# Caretaker-evidence — ED25519-signed audit trail for every artifact publish.
+# Records who/what/where — never the artifact body (the sha256 in
+# ArtifactPublishedEvent is the content-addressed handle, the actual
+# bytes live in the kleis::kvlog blob store).
+caretaker-evidence = { path = "../.agent-work/wt-caretaker-init/caretaker-evidence" }
+
+# ed25519-compact — used by catalog_server.rs to construct the ED25519
+# signer from a user-provided 32-byte seed (CONDUIT_EVIDENCE_KEY_HEX).
+ed25519-compact = "2.1"
+
 # codemode.rs: sandboxed execution of agent-written TypeScript against the
 # federated catalog (ported from assimelha/cmcp, MIT licensed).
 rquickjs = { version = "0.11", features = ["full-async", "parallel"] }
