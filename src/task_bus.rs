@@ -30,6 +30,8 @@ pub enum TaskBusError {
     NoMatchingStatus { task_id: String, wanted: String },
     #[error("provider returned no task for this call")]
     EmptyResponse,
+    #[error("{0:?} is not a valid YYYY-MM-DD date")]
+    InvalidDate(String),
 }
 
 /// A tracker that can create, list, and move tasks. Operately is the only
@@ -41,8 +43,7 @@ pub trait TaskProvider {
     /// `due_date` is required (the live server rejects a create call missing
     /// it with a 400 `"Missing required fields: due_date"`, confirmed
     /// against a real call) — a plain `YYYY-MM-DD` string; the provider
-    /// wraps it into Operately's real `contextual_date` shape
-    /// (`{date, date_type}`), confirmed against a live response.
+    /// wraps it into Operately's real `contextual_date` shape.
     async fn create(
         &self,
         project_id: &str,
@@ -74,6 +75,27 @@ impl OperatelyProvider {
             client: operately_sdk::OperatelyClient::new(base_url, token),
         }
     }
+}
+
+/// Operately's `contextual_date` scalar, as it must be sent on write.
+/// `Operately.ContextualDates.ContextualDate.parse_json/1` (the real server
+/// code) hard-destructures `%{"date" => _, "date_type" => _, "value" => _}`
+/// — all three keys, unconditionally. `value` looks read-only (it's a
+/// display string other endpoints echo back), but omitting it throws an
+/// unhandled `MatchError` server-side that surfaces as an opaque 500
+/// `"Internal server error"`, confirmed by adding it and watching a create
+/// call that 500'd every time succeed. For `date_type: "day"` the value's
+/// exact format isn't validated (`validate_value_format` no-ops for `:day`),
+/// but this matches their own convention (`Calendar.strftime(date, "%b
+/// %-d, %Y")`, e.g. "Oct 15, 2026") rather than relying on that leniency.
+fn contextual_date_day(date: &str) -> Result<serde_json::Value, TaskBusError> {
+    let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|_| TaskBusError::InvalidDate(date.to_string()))?;
+    Ok(serde_json::json!({
+        "date": date,
+        "date_type": "day",
+        "value": parsed.format("%b %-d, %Y").to_string(),
+    }))
 }
 
 fn task_ref_from(task: operately_sdk::Task) -> Result<TaskRef, TaskBusError> {
@@ -108,10 +130,7 @@ impl TaskProvider for OperatelyProvider {
             assignee_id: assignee_id.map(str::to_string),
             assignee_ids: None,
             description: None,
-            due_date: Some(Box::new(serde_json::json!({
-                "date": due_date,
-                "date_type": "day",
-            }))),
+            due_date: Some(Box::new(contextual_date_day(due_date)?)),
             status: None,
         };
         let output = self.client.tasks_create(&input).await?;
@@ -182,6 +201,22 @@ impl TaskProvider for OperatelyProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contextual_date_day_includes_all_three_required_keys() {
+        let value = contextual_date_day("2026-10-15").unwrap();
+        assert_eq!(value["date"], "2026-10-15");
+        assert_eq!(value["date_type"], "day");
+        assert_eq!(value["value"], "Oct 15, 2026");
+    }
+
+    #[test]
+    fn contextual_date_day_rejects_malformed_input() {
+        assert!(matches!(
+            contextual_date_day("not-a-date"),
+            Err(TaskBusError::InvalidDate(_))
+        ));
+    }
 
     #[test]
     fn task_ref_from_missing_id_is_rejected() {
