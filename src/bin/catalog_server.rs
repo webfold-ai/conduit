@@ -3003,6 +3003,10 @@ async fn main() {
         .route("/v1/artifacts/uploads", post(artifact_create_upload))
         .route("/v1/artifacts/uploads/{id}/bytes/{index}", post(artifact_upload_bytes))
         .route("/v1/artifacts/uploads/{id}/commit", post(artifact_commit_upload))
+        // Plannotator max_file_bytes is 64 MiB — the staged bytes go up as
+        // base64 (×4/3), so allow up to 96 MiB per request body. Applied to
+        // the assembled router: Router::layer only wraps routes added so far.
+        .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024))
         .with_state(state);
     let addr = std::env::var("CONDUIT_BIND").unwrap_or_else(|_| "127.0.0.1:8181".into());
     let listener = tokio::net::TcpListener::bind(&addr)
