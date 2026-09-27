@@ -14,8 +14,6 @@
 //! clean abstraction shape yet. This module is where a local ticket gets
 //! *mirrored* to an external tracker, not a replacement for the local one.
 
-use ring::rand::{SecureRandom, SystemRandom};
-
 /// A task as seen through the bus, independent of which provider holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskRef {
@@ -32,8 +30,6 @@ pub enum TaskBusError {
     NoMatchingStatus { task_id: String, wanted: String },
     #[error("provider returned no task for this call")]
     EmptyResponse,
-    #[error("could not generate a random task id")]
-    IdGeneration,
 }
 
 /// A tracker that can create, list, and move tasks. Operately is the only
@@ -42,11 +38,17 @@ pub enum TaskBusError {
 /// is no shared plumbing here beyond the trait shape itself.
 #[allow(async_fn_in_trait)]
 pub trait TaskProvider {
+    /// `due_date` is required (the live server rejects a create call missing
+    /// it with a 400 `"Missing required fields: due_date"`, confirmed
+    /// against a real call) — a plain `YYYY-MM-DD` string; the provider
+    /// wraps it into Operately's real `contextual_date` shape
+    /// (`{date, date_type}`), confirmed against a live response.
     async fn create(
         &self,
         project_id: &str,
         title: &str,
         assignee_id: Option<&str>,
+        due_date: &str,
     ) -> Result<TaskRef, TaskBusError>;
 
     async fn list(&self, project_id: &str) -> Result<Vec<TaskRef>, TaskBusError>;
@@ -56,6 +58,8 @@ pub trait TaskProvider {
     /// Never guesses or creates a new status — a project's status set is
     /// operator-configured in Operately, not something this bus invents.
     async fn set_status(&self, task_id: &str, status_label: &str) -> Result<TaskRef, TaskBusError>;
+
+    async fn delete(&self, task_id: &str) -> Result<(), TaskBusError>;
 }
 
 /// Real Operately backend, over `operately_sdk::OperatelyClient`.
@@ -72,29 +76,6 @@ impl OperatelyProvider {
     }
 }
 
-/// A fresh RFC 4122 v4 UUID string. Operately's `tasks.create` endpoint takes
-/// a client-minted id rather than assigning one server-side (confirmed
-/// against the generated `TasksCreateInput`) — this hand-rolls the sixteen
-/// random bytes via `ring` (already a conduit dependency; no new crate for
-/// sixteen bytes and two bit-twiddles) rather than reaching for the `uuid`
-/// crate for one function.
-fn new_task_id() -> Result<String, TaskBusError> {
-    let mut bytes = [0u8; 16];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| TaskBusError::IdGeneration)?;
-    bytes[6] = (bytes[6] & 0x0F) | 0x40; // version 4
-    bytes[8] = (bytes[8] & 0x3F) | 0x80; // variant 10
-    Ok(format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3],
-        bytes[4], bytes[5],
-        bytes[6], bytes[7],
-        bytes[8], bytes[9],
-        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
-    ))
-}
-
 fn task_ref_from(task: operately_sdk::Task) -> Result<TaskRef, TaskBusError> {
     Ok(TaskRef {
         id: task.id.ok_or(TaskBusError::EmptyResponse)?,
@@ -109,23 +90,30 @@ impl TaskProvider for OperatelyProvider {
         project_id: &str,
         title: &str,
         assignee_id: Option<&str>,
+        due_date: &str,
     ) -> Result<TaskRef, TaskBusError> {
         let input = operately_sdk::TasksCreateInput {
             r#type: Some(operately_sdk::TaskType::Project),
-            id: Some(new_task_id()?),
+            // Confirmed against the real resolver (app/lib/operately_web/api/tasks.ex,
+            // `Create.call/2`): for `type: :project` this is looked up via
+            // `Steps.find_project(inputs.id)` — it's the PROJECT id, not a client-minted
+            // task id. The task's own id is assigned server-side inside `create_task/2`;
+            // nothing in this input ever supplies one. `milestone_id` is a real, separate,
+            // genuinely-optional sub-scope within that project, validated by
+            // `validate_milestone_belongs_to_project` and left unset here (an unfiled
+            // project-level task) — not a required container reference.
+            id: Some(project_id.to_string()),
             milestone_id: None,
             name: Some(title.to_string()),
             assignee_id: assignee_id.map(str::to_string),
             assignee_ids: None,
             description: None,
-            due_date: None,
+            due_date: Some(Box::new(serde_json::json!({
+                "date": due_date,
+                "date_type": "day",
+            }))),
             status: None,
         };
-        let _ = project_id; // Operately's tasks.create takes no project_id directly — a task
-                             // attaches to a project via `milestone_id`, which this first slice
-                             // leaves unset (an unfiled project-level task). Kept as a parameter
-                             // on the trait so callers don't need to know that yet, and so a
-                             // future milestone-aware create doesn't change the trait's shape.
         let output = self.client.tasks_create(&input).await?;
         task_ref_from(*output.task.ok_or(TaskBusError::EmptyResponse)?)
     }
@@ -179,32 +167,21 @@ impl TaskProvider for OperatelyProvider {
             .await?;
         task_ref_from(*output.task.ok_or(TaskBusError::EmptyResponse)?)
     }
+
+    async fn delete(&self, task_id: &str) -> Result<(), TaskBusError> {
+        self.client
+            .tasks_delete(&operately_sdk::TasksDeleteInput {
+                task_id: Some(task_id.to_string()),
+                r#type: Some(operately_sdk::TaskType::Project),
+            })
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn task_ids_are_well_formed_v4_uuids_and_unique() {
-        let a = new_task_id().unwrap();
-        let b = new_task_id().unwrap();
-        assert_ne!(a, b);
-        for id in [&a, &b] {
-            let parts: Vec<&str> = id.split('-').collect();
-            assert_eq!(parts.len(), 5, "{id} should have 5 hyphen-separated groups");
-            assert_eq!(
-                [parts[0].len(), parts[1].len(), parts[2].len(), parts[3].len(), parts[4].len()],
-                [8, 4, 4, 4, 12]
-            );
-            assert!(parts[2].starts_with('4'), "{id} must be version 4");
-            let variant_nibble = u8::from_str_radix(&parts[3][0..1], 16).unwrap();
-            assert!(
-                (0x8..=0xB).contains(&variant_nibble),
-                "{id} must have an RFC 4122 variant nibble"
-            );
-        }
-    }
 
     #[test]
     fn task_ref_from_missing_id_is_rejected() {
