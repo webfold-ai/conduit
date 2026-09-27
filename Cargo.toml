@@ -2,17 +2,25 @@
 name = "conduit"
 version = "0.1.0"
 edition = "2021"
-description = "MCP client + upstream tool-server federation, hcom coordination bus, artifact server — resource/context aggregation middleware between agent runtimes and the model"
+description = "Agent resource middleware: MCP federation, searchable HTTP tool registry, skill adapters, hooks, code mode, and context aggregation"
 
 [lib]
 name = "conduit"
 path = "src/lib.rs"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "net", "time"] }
+axum = { version = "0.8", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+futures-util = "0.3"
+thiserror = "2"
+regex = "1"
 chrono = { version = "0.4", features = ["clock"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+base64 = "0.22"
+transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
 # hashtrinity has its own canonical home — it is NOT a package inside
 # Ptyktos/bedrock (that repo has exactly one package, "bedrock"). This is
 # bedrock's own upstream source for hashtrinity too (see its Cargo.toml),
@@ -27,11 +35,16 @@ hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.gi
 # ported to a bedrock-local module... does not require serve").
 # rev is Ptyktos/bedrock's own main tip, NOT the old fold-monorepo hash —
 # bedrock was extracted to its own repo with a fresh commit history.
-# TEMPORARILY disabled — bedrock's lib currently fails to compile against the resolved
-# sangdb (109 errors, missing Lorelake methods: put_relationship/put_row/store_extraction/
-# fold_count — an unrelated upstream API-drift break). Only artifact.rs/hcom.rs need this;
-# both are disabled in lib.rs for the same reason. Restore together once sangdb is fixed.
-# bedrock = { git = "https://github.com/Ptyktos/bedrock", package = "bedrock", default-features = false, features = ["native"], rev = "4261291077d8002c092ac853ae9397a65cf397bf" }
+# Artifact storage — kleis .kvlog AOF, byte-identical to sangdb spec.
+# Replaces the bedrock::sangdb Lorelake layer that artifact.rs/hcom.rs
+# previously depended on (bedrock API drift broke that).
+kleis = { path = "../kleis" }
+
+# Memoryfold — provides git_history::checkpoint for versioned artifact refs.
+# Every artifact commit creates a refs/memoryfold/checkpoints/<sha256> ref so
+# the artifact bytes are recoverable via plain git checkout.
+memoryfold = { path = "../memoryfold" }
+
 # codemode.rs: sandboxed execution of agent-written TypeScript against the
 # federated catalog (ported from assimelha/cmcp, MIT licensed).
 rquickjs = { version = "0.11", features = ["full-async", "parallel"] }

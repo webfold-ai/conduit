@@ -11,7 +11,7 @@
 //! un-migrated legacy file runs that migration itself, once, before
 //! switching to this module.
 
-use bedrock::sangdb::{Lorelake, Note};
+use kleis::kvlog::Kvlog;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -25,25 +25,25 @@ pub fn hcom_lake_dir() -> PathBuf {
     Path::new(&home).join(".syndesi").join("hcom.lake")
 }
 
-static HCOM_LAKES: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Lorelake>>>>> = OnceLock::new();
+static HCOM_LAKES: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Kvlog>>>>> = OnceLock::new();
 
 /// Open (or create) the persistent hcom lake for `dir` — keyed per-directory so
 /// tests that point `HCOM_LEDGER` at a fresh temp dir get a fresh lake.
-fn hcom_lake_for(dir: PathBuf) -> Arc<Mutex<Lorelake>> {
+fn hcom_lake_for(dir: PathBuf) -> Arc<Mutex<Kvlog>> {
     let lakes = HCOM_LAKES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut lakes = lakes.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(lake) = lakes.get(&dir) {
         return lake.clone();
     }
-    let lake =
-        bedrock::sangdb::open(64, 256, 1024, &dir).unwrap_or_else(|_| Lorelake::new(64, 256, 1024));
+    // Use a single "hcom" kvlog collection per dir.
+    let lake = Kvlog::open(&dir, "hcom").expect("open hcom kvlog");
     let lake = Arc::new(Mutex::new(lake));
     lakes.insert(dir, lake.clone());
     lake
 }
 
 /// The hcom lake for the current `HCOM_LEDGER` (or the default dir).
-fn hcom_lake() -> Arc<Mutex<Lorelake>> {
+fn hcom_lake() -> Arc<Mutex<Kvlog>> {
     hcom_lake_for(hcom_lake_dir())
 }
 
@@ -72,9 +72,8 @@ pub fn append_hcom_event(session_id: &str, agent_id: &str, kind: &str, body: &st
 
     let lake_arc = hcom_lake();
     if let Ok(mut lake) = lake_arc.lock() {
-        lake.commit_if_changed(&format!("hcom:{key}"), body.as_bytes(), Note::new("hcom"));
-        let dir = hcom_lake_dir();
-        let _ = bedrock::sangdb::seal_to_dir(&lake, &dir);
+        // kleis::kvlog is append-only; set() always appends, no seal needed.
+        let _ = lake.set(&format!("hcom:{}", key), &hex_encode(body.as_bytes()));
     }
     let hex_val = hex_encode(body.as_bytes());
     let line = format!("S\t{key}\t{hex_val}\n");
@@ -90,10 +89,10 @@ pub fn replay_hcom() -> Vec<(String, String, String, String)> {
         return Vec::new();
     };
     let mut events = Vec::new();
-    for ref_name in lake.list_refs() {
-        if let Some(key) = ref_name.strip_prefix("hcom:") {
-            if let Some(hash) = lake.resolve_ref(&ref_name) {
-                if let Some(body_bytes) = lake.checkout(&hash) {
+    for kv_key in lake.keys() {
+        if let Some(key) = kv_key.strip_prefix("hcom:") {
+            if let Some(hex_val) = lake.get(kv_key) {
+                if let Some(body_bytes) = hex_decode(hex_val) {
                     if let Ok(body) = String::from_utf8(body_bytes) {
                         let parts: Vec<&str> = key.splitn(4, '|').collect();
                         if parts.len() >= 3 {
@@ -208,6 +207,11 @@ pub fn hcom_tasks_pending() -> Vec<HcomTask> {
         .collect();
     tasks.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.id.cmp(&b.id)));
     tasks
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    let bytes = (0..s.len()).step_by(2).filter_map(|i| u8::from_str_radix(&s[i..i+2.min(s.len()-i)], 16).ok()).collect();
+    Some(bytes)
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
