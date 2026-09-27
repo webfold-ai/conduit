@@ -857,6 +857,25 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
             Ok(_) => {}
             Err(e) => eprintln!("artifact: memoryfold git_history checkpoint failed (non-fatal): {e}"),
         }
+        // Caretaker-evidence ED25519-signed audit event for every artifact publish.
+        // Records who/what/where, never the body (sha256 is the content-addressed handle).
+        // Fire-and-forget — never blocks the commit on signer failure.
+        let evidence_event = caretaker_evidence::EvidenceEvent::ArtifactPublished(
+            caretaker_evidence::ArtifactPublishedEvent {
+                ts: chrono::Utc::now(),
+                artifact_id: artifact.id.clone(),
+                project_id: artifact.project_id.clone(),
+                name: artifact.name.clone(),
+                tags: artifact.tags.clone(),
+                sha256: version.manifest_digest.clone(),
+                bytes: version.files.iter().map(|f| f.size).sum(),
+                author: principal(),
+                session_id: value.get("sessionId").and_then(Value::as_str).map(String::from),
+            },
+        );
+        eprintln!("artifact: emitting evidence for {}", artifact.id);
+        caretaker_evidence::emit(&evidence_event);
+        eprintln!("artifact: evidence emitted");
         let result = json!({
             "artifact": artifact_json(&artifact),
             "version": version_json(&artifact, &version),

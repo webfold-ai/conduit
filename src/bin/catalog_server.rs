@@ -2769,6 +2769,42 @@ async fn main() {
         service_token, admin_token,
         "service/admin tokens must differ"
     );
+    // Install caretaker-evidence sink - ED25519-signed audit log of every artifact publish.
+    // Default location: $CONDUIT_EVIDENCE_PATH or ./data/evidence.jsonl
+    // Key source: $CONDUIT_EVIDENCE_KEY_HEX (64-char hex = ed25519 32-byte seed)
+    let evidence_path = std::env::var("CONDUIT_EVIDENCE_PATH")
+        .unwrap_or_else(|_| "./data/evidence.jsonl".into());
+    if let Ok(key_hex) = std::env::var("CONDUIT_EVIDENCE_KEY_HEX") {
+        if key_hex.len() == 64 {
+            let mut seed = [0u8; 32];
+            let mut idx = 0;
+            let mut ok = true;
+            for c in key_hex.as_bytes().chunks(2) {
+                if idx >= 32 || c.len() != 2 { ok = false; break; }
+                let hi = (c[0] as char).to_digit(16);
+                let lo = (c[1] as char).to_digit(16);
+                match (hi, lo) {
+                    (Some(h), Some(l)) => seed[idx] = (h * 16 + l) as u8,
+                    _ => { ok = false; break; }
+                }
+                idx += 1;
+            }
+            if ok {
+                // Create parent dir if needed (kvlog AOF opens for append)
+                if let Some(parent) = std::path::Path::new(&evidence_path).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let kp = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::from(seed));
+                let signer = caretaker_evidence::Signer::from_keypair(kp);
+                if let Ok(sink) = caretaker_evidence::JsonlFileSink::open(&evidence_path, signer) {
+                    caretaker_evidence::install_sink(std::sync::Arc::new(sink));
+                    eprintln!("caretaker-evidence: signing events to {}", evidence_path);
+                } else {
+                    eprintln!("caretaker-evidence: failed to open {}, evidence will be dropped", evidence_path);
+                }
+            }
+        }
+    }
     let catalog_path = PathBuf::from(
         std::env::var("CONDUIT_CATALOG_PATH").unwrap_or_else(|_| "./data/catalog.json".into()),
     );
