@@ -61,6 +61,14 @@ pub trait TaskProvider {
     async fn set_status(&self, task_id: &str, status_label: &str) -> Result<TaskRef, TaskBusError>;
 
     async fn delete(&self, task_id: &str) -> Result<(), TaskBusError>;
+
+    /// Posts a plain-text progress note on a task — the closest thing
+    /// Operately has to a per-task activity log. There is no dedicated
+    /// time-tracking/timesheet concept anywhere in Operately's external API
+    /// (checked the full endpoint catalog: no `time_entries`/`timesheets`
+    /// namespace, nothing task-scoped beyond comments and status) — a
+    /// worklog-style update is a comment, same as a human would post one.
+    async fn add_comment(&self, task_id: &str, text: &str) -> Result<(), TaskBusError>;
 }
 
 /// Real Operately backend, over `operately_sdk::OperatelyClient`.
@@ -96,6 +104,25 @@ fn contextual_date_day(date: &str) -> Result<serde_json::Value, TaskBusError> {
         "date_type": "day",
         "value": parsed.format("%b %-d, %Y").to_string(),
     }))
+}
+
+/// Wraps plain text in the minimal TipTap document shape Operately's `json`
+/// rich-content fields expect. Confirmed two ways: a real task's own
+/// `description` value looks exactly like this
+/// (`{"content":[{"content":[{"text":"...","type":"text"}],"type":
+/// "paragraph"}],"type":"doc"}`), and `Operately.RichContent`'s own
+/// `Builder.doc`/`paragraph`/`text` helpers
+/// (app/lib/operately/rich_content.ex) build this identical shape for
+/// "messages, comments, etc" generically — one content type, not a
+/// per-endpoint format.
+fn rich_text_paragraph(text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "doc",
+        "content": [{
+            "type": "paragraph",
+            "content": [{ "type": "text", "text": text }],
+        }],
+    })
 }
 
 fn task_ref_from(task: operately_sdk::Task) -> Result<TaskRef, TaskBusError> {
@@ -192,6 +219,17 @@ impl TaskProvider for OperatelyProvider {
             .tasks_delete(&operately_sdk::TasksDeleteInput {
                 task_id: Some(task_id.to_string()),
                 r#type: Some(operately_sdk::TaskType::Project),
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn add_comment(&self, task_id: &str, text: &str) -> Result<(), TaskBusError> {
+        self.client
+            .comments_create(&operately_sdk::CommentsCreateInput {
+                entity_id: Some(task_id.to_string()),
+                entity_type: Some(operately_sdk::CommentParentType::ProjectTask),
+                content: Some(rich_text_paragraph(text)),
             })
             .await?;
         Ok(())
