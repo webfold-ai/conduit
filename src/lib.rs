@@ -24,3 +24,8 @@ pub mod identity;
 pub mod telos_gate;
 #[cfg(feature = "otel")]
 pub mod otel;
+
+// Ptyktos PageIndex adoption (Slice 5 of swot-pageindex.md):
+// Ptyktos-native MCP tool for vectorless tree-reasoning retrieval.
+// Reuses memoryfold::tree_optimize + memoryfold::room_context_tree.
+pub mod tools;
