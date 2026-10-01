@@ -16,3 +16,11 @@ pub mod hooks;
 pub mod task_bus;
 pub mod tool_registry;
 pub mod hcom;
+
+// Ptyktos agent-observability substrate (Phases 5.1 / 5.2 / 5.4).
+// All opt-in: a deployment that doesn't want Ptyktos-native identity /
+// telos-gating / OTel just doesn't import these modules.
+pub mod identity;
+pub mod telos_gate;
+#[cfg(feature = "otel")]
+pub mod otel;

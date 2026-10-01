@@ -8,6 +8,7 @@ description = "Agent resource middleware: MCP federation, searchable HTTP tool r
 name = "conduit"
 path = "src/lib.rs"
 
+
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "net", "time"] }
 axum = { version = "0.8", features = ["json"] }
@@ -19,60 +20,50 @@ regex = "1"
 chrono = { version = "0.4", features = ["clock"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
-# Operately is the first real task_bus provider; the crate is generated at
-# build time from Operately's own api-catalog.json (see operately-sdk's own
-# doc comment) so this pin tracks that catalog snapshot, not hand-written code.
-# Pinned to fix/enum-forward-compat, not master: three real decode bugs (an
-# unrecognized enum value, and two fields the catalog mis-typed as plain
-# strings) surfaced testing against a live deployment and are fixed there —
-# see github.com/TWN-Systems/operately-rs/pull/1. Move this to a `rev` on
-# master once that merges.
 operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", branch = "fix/enum-forward-compat" }
 base64 = "0.22"
 transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
-# hashtrinity has its own canonical home — it is NOT a package inside
-# Ptyktos/bedrock (that repo has exactly one package, "bedrock"). This is
-# bedrock's own upstream source for hashtrinity too (see its Cargo.toml),
-# floated on branch = "main" there — so the [patch] below (not a rev here)
-# is what actually pins the one shared instance both conduit and bedrock
-# resolve to.
 hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", branch = "main", features = ["derive"] }
-# Only `bedrock::sangdb` (Lorelake/Note, the hcom event ledger's storage). The
-# "native" feature is the light path — sangdb doesn't need "serve" (pulls in
-# modelfold, 900+ files) or "textfold"; syndesi's own Cargo.toml documents
-# this exact split ("every other native-unconditional touchpoint has been
-# ported to a bedrock-local module... does not require serve").
-# rev is Ptyktos/bedrock's own main tip, NOT the old fold-monorepo hash —
-# bedrock was extracted to its own repo with a fresh commit history.
-# Artifact storage — kleis .kvlog AOF, byte-identical to sangdb spec.
-# Replaces the bedrock::sangdb Lorelake layer that artifact.rs/hcom.rs
-# previously depended on (bedrock API drift broke that).
 kleis = { path = "../kleis" }
-
-# Memoryfold — provides git_history::checkpoint for versioned artifact refs.
-# Every artifact commit creates a refs/memoryfold/checkpoints/<sha256> ref so
-# the artifact bytes are recoverable via plain git checkout.
 memoryfold = { path = "../memoryfold" }
-
-# Caretaker-evidence — ED25519-signed audit trail for every artifact publish.
-# Records who/what/where — never the artifact body (the sha256 in
-# ArtifactPublishedEvent is the content-addressed handle, the actual
-# bytes live in the kleis::kvlog blob store).
 caretaker-evidence = { path = "../.agent-work/wt-caretaker-init/caretaker-evidence" }
-
-# ed25519-compact — used by catalog_server.rs to construct the ED25519
-# signer from a user-provided 32-byte seed (CONDUIT_EVIDENCE_KEY_HEX).
 ed25519-compact = "2.1"
+
+# ─── Ptyktos agent-observability substrate ──────────────────────────
+# aim-core provides CallerIdentity + AgentUsageEvent (the wire contract).
+# telos-client provides Cedar + GoRules ZEN evaluation for the
+#   conduit::telos_gate middleware on tools/call + tools/list.
+# ptyktos-redact is the shared redaction crate for argument pre-redaction.
+# All behind no feature flag — these are required for Ptyktos-standard
+# substrate alignment.
+aim-core = { path = "../crates/aim-core" }
+telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
+ptyktos-redact = { path = "../crates/ptyktos-redact" }
 
 # codemode.rs: sandboxed execution of agent-written TypeScript against the
 # federated catalog (ported from assimelha/cmcp, MIT licensed).
 rquickjs = { version = "0.11", features = ["full-async", "parallel"] }
 oxc = { version = "0.114", features = ["semantic", "transformer", "codegen"] }
+
 # agent_loop_dispatch.rs: this crate's real (first) implementation of
 # agent_loop::dispatch::McpDispatch (TIM-SPEC.md T10), a thin wrapper over
 # federation::call_federated. Pinned to the same rev syndesi's own
 # Cargo.toml pins, for the same reason (a documented, reproducible build).
 agent-loop = { git = "https://github.com/Ptyktos/agent-loop", rev = "59ea740bb8d9f468d34585c200e10aab2e4a013c" }
 
+# OpenTelemetry (Phase 5.4) — behind the `otel` feature flag.
+opentelemetry = { version = "0.27", optional = true, default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.27", optional = true, features = ["trace", "rt-tokio"] }
+opentelemetry-otlp = { version = "0.27", optional = true, features = ["http-proto", "reqwest-client", "reqwest-rustls"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
+
+[features]
+default = []
+# OpenTelemetry exporter. When enabled, `conduit::otel` exposes
+# `init_tracer_provider`, the `mcp.*` span family, and the W3C
+# `traceparent` extractor/injector. When disabled (default), conduit
+# still emits `ptyktos.agent_usage.v1` audit rows via the hooks bus
+# (the audit row IS the wire contract); OTel is for the dashboards.
+otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
