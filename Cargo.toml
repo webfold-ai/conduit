@@ -67,3 +67,25 @@ default = []
 # still emits `ptyktos.agent_usage.v1` audit rows via the hooks bus
 # (the audit row IS the wire contract); OTel is for the dashboards.
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
+# Ptyktos PageIndex tree-reasoning MCP tool (Slice 5). Off by default
+# because the `tools/tree_search` module pulls the memoryfold
+# tree/PageIndex surface, which is heavy and only relevant to agents
+# that want Ptyktos-native vectorless retrieval.
+tree-search = []
+
+[workspace]
+
+# ─── Crate-source unification ─────────────────────────────────────────────
+# The lockfile carried modelfold from two sources: the GitLab mirror
+# (branch=main, rev 32e4732 — a tree WITHOUT src/sparse_fft.rs, which its
+# lib.rs:280 declares) and GitHub (rev a546c52 — which has it, 11,207 bytes,
+# confirmed via `gh api repos/Ptyktos/modelfold/contents/src/sparse_fft.rs`).
+# Cargo built the GitLab copy and failed with
+# `error[E0583]: file not found for module 'sparse_fft'`, which stopped the
+# whole crate compiling — and with it conduit::hcom, the coordination bus
+# every Ptyktos agent and margin's event surface depend on.
+#
+# The GitLab mirror is stale. Redirect it at the GitHub rev that has the file,
+# collapsing the duplicate so exactly one modelfold is built.
+[patch."https://gitlab.tas.twn.network/twn/ptyktos/modelfold.git"]
+modelfold = { git = "https://github.com/Ptyktos/modelfold", rev = "a546c524e0bd148d52cc50e319a33c974d756d90" }
