@@ -3,7 +3,7 @@
 //! against. This module only builds the catalog and makes the calls — policy
 //! (which tools are allowed, rate limits, audit) is the caller's job.
 
-use crate::client::{McpError, McpStdioClient, McpTool};
+use crate::client::{McpError, McpStdioClient, McpTool, StderrMode};
 use crate::hooks::{dispatch_federated_with_hooks, HookBus};
 use hashtrinity::Table;
 use serde_json::Value;
@@ -55,15 +55,25 @@ pub fn prefixed_name(server: &str, tool: &str) -> String {
 /// doesn't abort the caller — both are reported in `skipped` rather than
 /// silently dropped, so the caller can log them.
 pub async fn spawn_upstreams(servers: &Table<String, McpConfig>) -> (Vec<Upstream>, Vec<String>) {
+    spawn_upstreams_with_stderr(servers, StderrMode::Null).await
+}
+
+/// [`spawn_upstreams`] with a choice for the children's stderr (see
+/// [`StderrMode`]).
+pub async fn spawn_upstreams_with_stderr(
+    servers: &Table<String, McpConfig>,
+    stderr: StderrMode,
+) -> (Vec<Upstream>, Vec<String>) {
     let mut upstreams = Vec::new();
     let mut skipped = Vec::new();
     for (name, cfg) in servers.iter() {
         match cfg {
             McpConfig::Local(local) if local.enabled => {
-                match McpStdioClient::spawn(
+                match McpStdioClient::spawn_with(
                     &local.command,
                     local.cwd.as_deref(),
                     &local.environment,
+                    stderr,
                 )
                 .await
                 {
@@ -122,6 +132,20 @@ pub async fn call_federated(
     let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
     let upstream = &mut upstreams[entry.upstream_idx];
     Some(upstream.client.call_tool(&entry.tool.name, arguments).await)
+}
+
+/// [`call_federated`] returning the upstream's whole `tools/call` result
+/// (`content`, `isError`, `structuredContent`, ...) unchanged instead of
+/// flattened text, so a caller can relay it faithfully.
+pub async fn call_federated_raw(
+    catalog: &[CatalogEntry],
+    upstreams: &mut [Upstream],
+    prefixed: &str,
+    arguments: Value,
+) -> Option<Result<Value, McpError>> {
+    let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
+    let upstream = &mut upstreams[entry.upstream_idx];
+    Some(upstream.client.call_tool_raw(&entry.tool.name, arguments).await)
 }
 
 /// Hook-aware variant of `call_federated`. Fires

@@ -33,8 +33,21 @@ pub struct McpTool {
     pub input_schema: Value,
 }
 
+/// Where a spawned server's stderr goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StderrMode {
+    /// Discarded (the default of [`McpStdioClient::spawn`]).
+    Null,
+    /// Inherited from this process.
+    Inherit,
+}
+
 /// A live stdio connection to one spawned MCP server. `initialize` must be
 /// called before `list_tools`/`call_tool`.
+///
+/// Requests are not cancellation-safe: dropping a request future (for example
+/// via `tokio::time::timeout`) can leave a half-read line in the buffer, so a
+/// client whose request was cancelled must be discarded, not reused.
 pub struct McpStdioClient {
     child: Child,
     stdin: ChildStdin,
@@ -52,6 +65,18 @@ impl McpStdioClient {
         cwd: Option<&str>,
         env: &Table<String, String>,
     ) -> Result<Self, McpError> {
+        Self::spawn_with(command, cwd, env, StderrMode::Null).await
+    }
+
+    /// Like [`spawn`](Self::spawn), with a choice for the child's stderr.
+    /// `StderrMode::Inherit` hands the child this process's stderr, so a host
+    /// that captures it (e.g. an MCP client's log) sees upstream failures.
+    pub async fn spawn_with(
+        command: &[String],
+        cwd: Option<&str>,
+        env: &Table<String, String>,
+        stderr: StderrMode,
+    ) -> Result<Self, McpError> {
         let Some(program) = command.first() else {
             return Err(McpError::Spawn("empty command".into()));
         };
@@ -65,7 +90,10 @@ impl McpStdioClient {
         }
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::null());
+        cmd.stderr(match stderr {
+            StderrMode::Null => std::process::Stdio::null(),
+            StderrMode::Inherit => std::process::Stdio::inherit(),
+        });
         cmd.kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|e| McpError::Spawn(e.to_string()))?;
         let stdin = child
@@ -131,8 +159,7 @@ impl McpStdioClient {
     /// block; falls back to the raw result if the response carries no text
     /// block (e.g. image/audio-only content).
     pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Result<String, McpError> {
-        let params = json!({ "name": name, "arguments": arguments });
-        let result = self.send_request("tools/call", params).await?;
+        let result = self.call_tool_raw(name, arguments).await?;
         let Some(content) = result.get("content").and_then(Value::as_array) else {
             return Ok(result.to_string());
         };
@@ -149,6 +176,14 @@ impl McpStdioClient {
             out = result.to_string();
         }
         Ok(out)
+    }
+
+    /// `tools/call` returning the server's whole `result` object unchanged
+    /// (`content`, `isError`, `structuredContent`, ...), for callers that
+    /// relay it faithfully instead of flattening it to text.
+    pub async fn call_tool_raw(&mut self, name: &str, arguments: Value) -> Result<Value, McpError> {
+        let params = json!({ "name": name, "arguments": arguments });
+        self.send_request("tools/call", params).await
     }
 
     /// Ask the child to exit. Best-effort; the process is also killed on drop

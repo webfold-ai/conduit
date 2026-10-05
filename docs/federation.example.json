@@ -1,0 +1,28 @@
+{
+  "servers": {
+    "webfold-mcp": {
+      "command": "webfold-mcp",
+      "args": [],
+      "env": {},
+      "enabled": true
+    },
+    "arxiv-search-mcp": {
+      "command": "arxiv-search-mcp",
+      "args": ["--stdio"],
+      "env": {},
+      "enabled": true
+    },
+    "youtube-transcript-mcp": {
+      "command": "youtube-transcript-mcp",
+      "args": ["--stdio"],
+      "env": {},
+      "enabled": true
+    },
+    "memoryfold-landscape-mcp": {
+      "command": "memoryfold-landscape-mcp",
+      "args": [],
+      "env": {},
+      "enabled": true
+    }
+  }
+}

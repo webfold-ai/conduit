@@ -10,11 +10,59 @@ Ptyktos artifact/context surfaces.
 | Capability | Module | State |
 |---|---|---|
 | Local MCP tools over stdio | `federation`, `client` | Implemented |
+| One stdio MCP front that federates local MCP servers and adds native context tools | `conduit_serve` bin, `serve` | Implemented |
 | HTTP tool endpoints, searchable catalog, credential injection, call receipts | `tool_registry`, `catalog_server` | Hosted service |
 | Ptyktos skill/schema adapters (Addy Osmani, Hallmark, Matt Pocock, ECC, System Design Primer) | `agent_skill` | Folded into this crate |
 | TypeScript code mode over a tool catalog | `codemode` | Implemented |
 | Caller-side hooks, audit records, redaction examples | `hooks` | Implemented |
 | Artifact server and hcom event ledger | `artifact`, `hcom` | Source retained; exports temporarily disabled while the `bedrock`/SangDB dependency is incompatible |
+
+## Stdio federation front
+
+`conduit_serve` is a stdio MCP server (newline-delimited JSON-RPC: `initialize`,
+`notifications/initialized`, `ping`, `tools/list`, `tools/call`). One entry for
+it in an MCP client federates every local MCP server in a config file and adds
+two native tools. It uses `federation::McpConfig::Local` and the existing
+spawn/catalog/dispatch code, needs no network, tokens or `catalog_server`, and
+gives upstreams only the environment the config lists.
+
+```sh
+cargo build --release --bin conduit_serve
+cp docs/federation.example.json ~/.config/conduit/federation.json   # then edit
+```
+
+Config path: `$CONDUIT_FEDERATION_CONFIG`, else `~/.config/conduit/federation.json`.
+Shape: `{"servers": {"<name>": {"command": "...", "args": [...], "env": {...}, "enabled": true, "timeout_ms": 5000}}}`
+(`timeout_ms`, the per-upstream init limit, is optional); commands are resolved
+from `PATH`, and upstream stderr is inherited so the host's log captures it. A missing or malformed file leaves the native
+tools running and is shown by `conduit_status`.
+
+- **Startup never blocks.** `initialize` is answered at once; upstreams start in
+  the background with a 5 s limit each; the first `tools/list` waits at most 3 s
+  for the ones still starting. Later arrivals are announced with
+  `notifications/tools/list_changed`.
+- **Federated names** are `<server>_<tool>` (`federation::prefixed_name`). Claude
+  Code limits a tool name to 64 chars including `mcp__<server>__`; names longer
+  than 50 are not advertised and are listed under `rejected_tools` by
+  `conduit_status`. Upstream `tools/call` results (`content`, `isError`,
+  `structuredContent`) and JSON-RPC errors are relayed unchanged.
+- **Dead or hung upstreams** never block or crash the front: they show up in
+  `conduit_status` as `failed`/`pending` with a reason. A federated call that
+  gets no answer within 120 s, or loses its connection, marks its upstream
+  failed and discards it (the stdio client is not cancellation-safe, so it is
+  never reused; there is no respawn). An unknown tool is a
+  JSON-RPC error (`-32602`).
+- **`conduit_status`**: JSON with the config path/status and, per upstream,
+  `name`, `state` (`ok`|`failed`|`pending`), `reason`, `tools`.
+- **`rules_for {cwd?}`**: read-only text with the nearest `AGENTS.md` and
+  `CLAUDE.md` walking up from `cwd` (stopping at `$HOME`), the first 40 lines of
+  that `AGENTS.md`, the standing-rule lines (`- R...` up to ` =>`) of
+  `~/.claude/hooks/specs/KB-INDEX.md`, and up to 6 lines of the memory index
+  (`$CONDUIT_MEMORY_INDEX`, else `MEMORY.md` under
+  `~/.claude/projects/<cwd with / replaced by ->/memory/`, or the nearest
+  ancestor directory that has one) that mention the repo name. The repo name is
+  the basename of the git root, else of the directory holding the instruction
+  file, else of `cwd`.
 
 ## Hosted catalog
 

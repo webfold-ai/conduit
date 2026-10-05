@@ -16,6 +16,8 @@ pub mod hooks;
 pub mod task_bus;
 pub mod tool_registry;
 pub mod hcom;
+// Pure parts of the `conduit_serve` stdio federation front (config + rules_for).
+pub mod serve;
 
 // Ptyktos agent-observability substrate (Phases 5.1 / 5.2 / 5.4).
 // All opt-in: a deployment that doesn't want Ptyktos-native identity /
