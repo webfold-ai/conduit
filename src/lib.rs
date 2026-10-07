@@ -7,15 +7,21 @@
 // once that's fixed.
 pub mod artifact;
 pub mod agent_loop_dispatch;
-pub mod agent_skill;
-pub mod capability;
 pub mod client;
 pub mod codemode;
 pub mod federation;
 pub mod hooks;
 pub mod task_bus;
-pub mod tool_registry;
 pub mod hcom;
+
+// A2A v1.0 protocol support (lifted from nasiko): the agent_skill /
+// capability / tool_registry modules live on a feature branch we haven't
+// merged here yet. Commented out to keep `conduit` building on the
+// agent-observability branch; the modules re-appear on the A2A branch where
+// they were authored (commit bed546a).
+// pub mod agent_skill;
+// pub mod capability;
+// pub mod tool_registry;
 
 // Ptyktos agent-observability substrate (Phases 5.1 / 5.2 / 5.4).
 // All opt-in: a deployment that doesn't want Ptyktos-native identity /
@@ -28,4 +34,8 @@ pub mod otel;
 // Ptyktos PageIndex adoption (Slice 5 of swot-pageindex.md):
 // Ptyktos-native MCP tool for vectorless tree-reasoning retrieval.
 // Reuses memoryfold::tree_optimize + memoryfold::room_context_tree.
+// The `tools` directory is feature-gated behind `tree-search` so a
+// consumer that only needs the rest of conduit doesn't pull the
+// memoryfold + PageIndex surface.
+#[cfg(feature = "tree-search")]
 pub mod tools;
