@@ -24,9 +24,9 @@ operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", branch = 
 base64 = "0.22"
 transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
 hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", branch = "main", features = ["derive"] }
-kleis = { path = "../kleis" }
-memoryfold = { path = "../memoryfold" }
-caretaker-evidence = { path = "../.agent-work/wt-caretaker-init/caretaker-evidence" }
+kleis = { path = "/home/ctown/projects/kleis" }
+memoryfold = { path = "/home/ctown/projects/memoryfold" }
+caretaker-evidence = { path = "/home/ctown/projects/.agent-work/wt-caretaker-init/caretaker-evidence" }
 ed25519-compact = "2.1"
 
 # ─── Ptyktos agent-observability substrate ──────────────────────────
@@ -36,9 +36,9 @@ ed25519-compact = "2.1"
 # ptyktos-redact is the shared redaction crate for argument pre-redaction.
 # All behind no feature flag — these are required for Ptyktos-standard
 # substrate alignment.
-aim-core = { path = "../crates/aim-core" }
+aim-core = { path = "/home/ctown/projects/crates/aim-core" }
 telos-client = { git = "https://github.com/Ptyktos/telos.git", rev = "33a8aea913733a9f6a6d0064fb4c3ab52746f9d7", package = "telos-client" }
-ptyktos-redact = { path = "../crates/ptyktos-redact" }
+ptyktos-redact = { path = "/home/ctown/projects/crates/ptyktos-redact" }
 
 # codemode.rs: sandboxed execution of agent-written TypeScript against the
 # federated catalog (ported from assimelha/cmcp, MIT licensed).
@@ -72,6 +72,14 @@ otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
 # tree/PageIndex surface, which is heavy and only relevant to agents
 # that want Ptyktos-native vectorless retrieval.
 tree-search = []
+local-off = [] # LOCAL-BUILD-WORKAROUND, never enabled
+
+# LOCAL-BUILD-WORKAROUND (uncommitted): catalog_server needs conduit::tool_registry,
+# whose source is not on this branch, so it cannot compile; skip it for local builds.
+[[bin]]
+name = "catalog_server"
+path = "src/bin/catalog_server.rs"
+required-features = ["local-off"]
 
 [workspace]
 
