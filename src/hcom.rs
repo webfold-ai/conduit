@@ -1108,8 +1108,10 @@ mod tests {
     }
     impl Ledger {
         fn new(tag: &str) -> Self {
+            Self::at(fresh_lake(tag))
+        }
+        fn at(dir: PathBuf) -> Self {
             let guard = hcom_test_lock();
-            let dir = fresh_lake(tag);
             std::env::set_var("HCOM_LEDGER", &dir);
             Self { dir, _guard: guard }
         }
@@ -1219,14 +1221,18 @@ mod tests {
         (tasks, events)
     }
 
-    fn lake_with_legacy_fixture(tag: &str) -> Ledger {
-        let l = Ledger::new(tag);
+    /// A lake directory holding a copy of the legacy fixture. The import
+    /// tests open it by path, never through `HCOM_LEDGER`: other modules'
+    /// tests (artifact publishing) call `append_hcom_event` without the hcom
+    /// test lock, and would otherwise open — and import — this lake first.
+    fn lake_with_legacy_fixture(tag: &str) -> PathBuf {
+        let dir = fresh_lake(tag);
         std::fs::copy(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hcom-legacy-v1/hcom.kvlog"),
-            l.dir.join(LEGACY_KVLOG),
+            dir.join(LEGACY_KVLOG),
         )
         .unwrap();
-        l
+        dir
     }
 
     /// Same id, except the unparseable stub: the old stub hashed with
@@ -1242,17 +1248,20 @@ mod tests {
 
     #[test]
     fn import_reports_what_the_old_code_reported_for_the_same_ledger() {
-        let _l = lake_with_legacy_fixture("import");
+        let dir = lake_with_legacy_fixture("import");
         let (old_pending, old_events) = expected();
+        let (lake, report) = Lake::open(&dir).unwrap();
+        assert!(report.is_some(), "first open imports");
 
-        let new_pending = hcom_tasks_pending();
+        // `hcom_tasks_pending` is `unfinished()` on the refreshed lake.
+        let new_pending = lake.unfinished();
         assert_eq!(new_pending.len(), old_pending.len(), "{new_pending:#?}");
         for (o, n) in old_pending.iter().zip(&new_pending) {
             assert!(same_task(o, n), "old {o:?}\nnew {n:?}");
         }
 
         // Same events; the old replay was in key order, the new in file order.
-        let mut new_events: Vec<HcomEvent> = hcom_events_since(0).unwrap().0;
+        let mut new_events: Vec<HcomEvent> = lake.bus.events.clone();
         let mut old_events = old_events;
         let key = |e: &HcomEvent| (e.session_id.clone(), e.kind.clone(), e.agent_id.clone(), e.body.clone());
         new_events.sort_by_key(key);
@@ -1262,8 +1271,8 @@ mod tests {
 
     #[test]
     fn import_runs_once_and_legacy_ids_still_complete_tasks() {
-        let l = lake_with_legacy_fixture("import-once");
-        let (r1_lake, r1) = Lake::open(&l.dir).unwrap();
+        let dir = lake_with_legacy_fixture("import-once");
+        let (r1_lake, r1) = Lake::open(&dir).unwrap();
         let r1 = r1.expect("first open imports");
         assert_eq!(
             (r1.events, r1.tasks_pending, r1.tasks_done, r1.corrupt),
@@ -1271,10 +1280,12 @@ mod tests {
             "fixture: 15 live events, 5 pending tasks, 2 done tasks (one done twice)"
         );
         drop(r1_lake);
-        let (_lake, r2) = Lake::open(&l.dir).unwrap();
+        let (_lake, r2) = Lake::open(&dir).unwrap();
         assert!(r2.is_none(), "second open must not import again");
 
-        // A task id minted by the old code completes the imported task.
+        // Through the public shims: a task id minted by the old code
+        // completes the imported task.
+        let _l = Ledger::at(dir);
         assert!(hcom_tasks_pending().iter().any(|t| t.id == "legacy-raw-1"));
         hcom_task_done("cli", "legacy-raw-1");
         assert!(!hcom_tasks_pending().iter().any(|t| t.id == "legacy-raw-1"));
@@ -1283,17 +1294,18 @@ mod tests {
 
     #[test]
     fn a_corrupt_legacy_value_is_counted_not_half_decoded() {
-        let l = Ledger::new("corrupt");
+        let dir = fresh_lake("corrupt");
         // An odd-length hex value and a bad nibble: the old decoder silently
         // produced a truncated body for both.
         std::fs::write(
-            l.dir.join(LEGACY_KVLOG),
+            dir.join(LEGACY_KVLOG),
             "S\thcom:workspace|k|a|0\t68656c6c6\nS\thcom:workspace|k|a|1\t68zz\nS\thcom:workspace|k|a|2\t6f6b\n",
         )
         .unwrap();
-        let (_lake, r) = Lake::open(&l.dir).unwrap();
+        let (lake, r) = Lake::open(&dir).unwrap();
         assert_eq!(r.map(|r| (r.events, r.corrupt)), Some((1, 2)));
-        assert_eq!(replay_hcom_kind("workspace", "k"), vec!["ok".to_string()]);
+        let bodies: Vec<&str> = lake.bus.events.iter().map(|e| e.body.as_str()).collect();
+        assert_eq!(bodies, vec!["ok"]);
     }
 
     // ── the defects the shims remove ──
