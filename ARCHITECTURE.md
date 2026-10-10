@@ -10,7 +10,7 @@ conversation that moved code before the shape was settled.
 ## Build status of this crate
 
 `cargo check --all-targets` and `cargo test` are green on the build box with
-every dependency a rev-pinned GitHub git dep (no path deps, no gitlab). Known
+every dependency a rev-pinned GitHub git dep (no gitlab; the only path dep is the in-repo `taskbus-outbox`). Known
 limits, all upstream of conduit:
 
 - `memoryfold::git_history` is not a dependency: every memoryfold rev that has

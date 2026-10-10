@@ -1418,7 +1418,7 @@ mod tests {
     #[test]
     fn staged_publish_round_trip_is_content_addressed() {
         with_env_lock(|| {
-            let root = format!("/var/tmp/syndesi-artifact-test-{}", millis());
+            let root = format!("{}/target/syndesi-artifact-test-{}", env!("CARGO_MANIFEST_DIR"), millis());
             let old_root = std::env::var_os("SYNDESI_ARTIFACT_ROOT");
             let old_url = std::env::var_os("SYNDESI_ARTIFACT_URL");
             std::env::set_var("SYNDESI_ARTIFACT_ROOT", &root);
@@ -1466,7 +1466,7 @@ mod tests {
     #[test]
     fn commit_runs_the_checkpoint_hook_and_survives_its_failure() {
         with_env_lock(|| {
-            let root = format!("/var/tmp/syndesi-artifact-hook-test-{}", millis());
+            let root = format!("{}/target/syndesi-artifact-hook-test-{}", env!("CARGO_MANIFEST_DIR"), millis());
             let old_root = std::env::var_os("SYNDESI_ARTIFACT_ROOT");
             let old_url = std::env::var_os("SYNDESI_ARTIFACT_URL");
             std::env::set_var("SYNDESI_ARTIFACT_ROOT", &root);
