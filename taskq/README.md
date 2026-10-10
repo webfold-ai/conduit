@@ -17,8 +17,9 @@ taskq/
 │   ├── Cargo.toml
 │   ├── src/lib.rs
 │   ├── tests/
-│   │   ├── properties.rs    # Q1–Q5 checkers + 6 mutants
-│   │   └── two_handles.rs   # cross-process Q5 (depth-6 exhaustive)
+│   │   ├── properties.rs         # Q1–Q5 checkers + 6 mutants
+│   │   ├── two_handles.rs        # cross-process Q5 (depth-6 exhaustive)
+│   │   └── replay_equivalence.rs # Q6 live == replayed state, Q7 unique ids, fences
 │   └── benches/
 │       └── bench.rs         # pending-scan / duplicate-claim / RSS proxy
 └── README.md
@@ -92,37 +93,29 @@ queue.done(claim.task_id, claim.fence)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-## Compatibility: `compat::import_hcom_kvlog`
+## Importing a legacy hcom ledger
 
-A one-shot migrator reads the old `conduit::hcom` ledger (a kleis
-`kvlog` AOF with `hcom:` keys containing `S\t<key>\t<hex>` lines) and
-appends every `fleet|task|...|hash` entry as an `Enqueued` event:
-
-```rust
-use taskq::TaskQueue;
-use taskq::compat::import_hcom_kvlog;
-
-let mut queue = TaskQueue::open("/var/lib/myapp/queue")?;
-let report = import_hcom_kvlog(&mut queue, "/var/lib/myapp/old-hcom.kvlog")?;
-eprintln!("imported {} tasks ({} bytes)", report.tasks_imported, report.bytes_imported);
-```
-
-`report.tasks_skipped` counts lines that did not match the
-`fleet|task|...` schema. After a successful import, archive the old
-kvlog and let the new queue be the system of record.
+The one-time import of a pre-taskq `conduit::hcom` ledger lives in
+`conduit::hcom::import_legacy_ledger` (and runs automatically on the first
+open of a lake that still has a legacy `hcom.kvlog`). It reads the ledger
+with kleis' own kvlog reader, copies every bus event, and enqueues the tasks
+the old code reported pending under their legacy ids. The importer that used
+to live here (`compat::import_hcom_kvlog`) is gone: it compared each key's
+first `|` field with `fleet`, but every legacy key is `hcom:`-prefixed, so it
+imported nothing; it also ignored `task-done` and decoded hex lossily.
 
 ## Coupling to sangdb-log
 
 `taskq` depends on `sangdb-log` as a **git dependency**:
 
 ```toml
-sangdb-log = { git = "https://github.com/Ptyktos/sangdb", branch = "yokoszn/g3-sangdb-log", package = "sangdb-log" }
+sangdb-log = { git = "https://github.com/Ptyktos/sangdb", rev = "8db87b51fd728ccbcc40bac4efbefc3beec126b8", package = "sangdb-log" }
 ```
 
 It uses:
 
 - `Log::open`, `Log::append`, `Log::current_len`, `Log::end_offset`,
-  `Log::replay_into_end` (torn-tail recovery, frame-validated cold open,
+  `Log::replay_into_end_from` (torn-tail recovery from the last validated frame, frame-validated cold open,
   cross-process tail visibility via `metadata().len()`).
 - `FsyncPolicy::{EveryRecord, GroupCommit, Manual}`.
 - `FileWriter` (File-backed, `sync_all` on every sync, `metadata().len()`
