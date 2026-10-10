@@ -23,3 +23,9 @@ pub mod task_bus;
 pub mod telos_gate;
 pub mod task_bus_outbox;
 pub mod tool_registry;
+
+// Ptyktos PageIndex adoption (Slice 5): the `ptyktos.tree_search` MCP tool's
+// input/output types. Behind `tree-search` (off by default) because only
+// tree-reasoning consumers need them; build/test it with `--features tree-search`.
+#[cfg(feature = "tree-search")]
+pub mod tools;

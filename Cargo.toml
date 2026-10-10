@@ -99,3 +99,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io
 
 [features]
 default = []
+# Ptyktos PageIndex tree-reasoning MCP tool types (`conduit::tools::tree_search`).
+# Pure serde types: the module mentions memoryfold only in docs, so enabling this
+# adds no dependency.
+tree-search = []
