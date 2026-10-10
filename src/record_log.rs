@@ -2,8 +2,9 @@
 //! torn-tail recovery, fsync policy), shared by every handle that opens the
 //! same file.
 //!
-//! What the hcom bus ([`crate::hcom`]) and the Operately outbox
-//! ([`crate::task_bus_outbox`]) persist through. Callers own the
+//! What the hcom bus ([`crate::hcom`]), the Operately outbox
+//! ([`crate::task_bus_outbox`]) and the queue gate's decision log
+//! ([`crate::gated_queue`]) persist through. Callers own the
 //! record encoding; this owns ordering and cross-handle visibility: [`RecordLog::read_new`]
 //! returns, in log order, every record appended since the previous call —
 //! by this handle or by any other handle (another process) on the same
@@ -129,8 +130,15 @@ mod tests {
         let want: Vec<Vec<u8>> = vec![b"a1".to_vec(), b"b1".to_vec(), b"a2".to_vec()];
         assert_eq!(a.read_new().unwrap(), want);
         assert_eq!(b.read_new().unwrap(), want);
-        assert!(a.read_new().unwrap().is_empty(), "nothing is returned twice");
+        assert!(
+            a.read_new().unwrap().is_empty(),
+            "nothing is returned twice"
+        );
         let mut c = RecordLog::open(&p, FsyncPolicy::EveryRecord).unwrap();
-        assert_eq!(c.read_new().unwrap(), want, "a reopen replays the same order");
+        assert_eq!(
+            c.read_new().unwrap(),
+            want,
+            "a reopen replays the same order"
+        );
     }
 }

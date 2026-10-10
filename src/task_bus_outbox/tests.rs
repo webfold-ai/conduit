@@ -56,9 +56,21 @@ struct Faults {
 }
 
 impl Faults {
-    const NONE: Faults = Faults { p_timeout: 0, p_500: 0, p_crash: 0, p_list_fail: 0, p_status_fail: 0 };
+    const NONE: Faults = Faults {
+        p_timeout: 0,
+        p_500: 0,
+        p_crash: 0,
+        p_list_fail: 0,
+        p_status_fail: 0,
+    };
     /// Percent chances per call.
-    const DEFAULT: Faults = Faults { p_timeout: 20, p_500: 20, p_crash: 10, p_list_fail: 10, p_status_fail: 20 };
+    const DEFAULT: Faults = Faults {
+        p_timeout: 20,
+        p_500: 20,
+        p_crash: 10,
+        p_list_fail: 10,
+        p_status_fail: 20,
+    };
 }
 
 struct Row {
@@ -111,7 +123,11 @@ impl FakeProvider {
     }
     /// (title, label) of every row, visible or not.
     fn rows(&self) -> Vec<(String, String)> {
-        self.state().rows.iter().map(|r| (r.title.clone(), r.label.clone())).collect()
+        self.state()
+            .rows
+            .iter()
+            .map(|r| (r.title.clone(), r.label.clone()))
+            .collect()
     }
 }
 
@@ -120,7 +136,13 @@ fn transport(msg: &str) -> TaskBusError {
 }
 
 impl TaskProvider for FakeProvider {
-    async fn create(&self, _project: &str, title: &str, _a: Option<&str>, _due: &str) -> Result<TaskRef, TaskBusError> {
+    async fn create(
+        &self,
+        _project: &str,
+        title: &str,
+        _a: Option<&str>,
+        _due: &str,
+    ) -> Result<TaskRef, TaskBusError> {
         let (outcome, row) = {
             let mut s = self.state();
             s.calls += 1;
@@ -142,16 +164,27 @@ impl TaskProvider for FakeProvider {
             };
             let id = format!("op-{}", s.next_id);
             s.next_id += 1;
-            let row = TaskRef { id: id.clone(), title: title.to_owned(), status_label: Some("Pending".into()) };
+            let row = TaskRef {
+                id: id.clone(),
+                title: title.to_owned(),
+                status_label: Some("Pending".into()),
+            };
             if outcome != CreateOutcome::Http500 {
                 let lag = s.lag;
-                s.rows.push(Row { id, title: title.to_owned(), label: "Pending".into(), hidden_for: lag });
+                s.rows.push(Row {
+                    id,
+                    title: title.to_owned(),
+                    label: "Pending".into(),
+                    hidden_for: lag,
+                });
             }
             (outcome, row)
         };
         match outcome {
             CreateOutcome::Ok => Ok(row),
-            CreateOutcome::TimeoutAfterSuccess => Err(transport("timeout after the server created the task")),
+            CreateOutcome::TimeoutAfterSuccess => {
+                Err(transport("timeout after the server created the task"))
+            }
             CreateOutcome::Http500 => Err(transport("HTTP 500")),
             CreateOutcome::CrashAfterSuccess => std::future::pending().await,
         }
@@ -167,7 +200,11 @@ impl TaskProvider for FakeProvider {
         let mut out = Vec::new();
         for r in s.rows.iter_mut() {
             if r.hidden_for == 0 {
-                out.push(TaskRef { id: r.id.clone(), title: r.title.clone(), status_label: Some(r.label.clone()) });
+                out.push(TaskRef {
+                    id: r.id.clone(),
+                    title: r.title.clone(),
+                    status_label: Some(r.label.clone()),
+                });
             } else {
                 r.hidden_for -= 1;
             }
@@ -182,9 +219,17 @@ impl TaskProvider for FakeProvider {
         if s.rng.below(100) < p {
             return Err(transport("HTTP 500 on set_status"));
         }
-        let row = s.rows.iter_mut().find(|r| r.id == task_id).ok_or(TaskBusError::EmptyResponse)?;
+        let row = s
+            .rows
+            .iter_mut()
+            .find(|r| r.id == task_id)
+            .ok_or(TaskBusError::EmptyResponse)?;
         row.label = label.to_owned();
-        Ok(TaskRef { id: row.id.clone(), title: row.title.clone(), status_label: Some(row.label.clone()) })
+        Ok(TaskRef {
+            id: row.id.clone(),
+            title: row.title.clone(),
+            status_label: Some(row.label.clone()),
+        })
     }
 
     async fn delete(&self, _task_id: &str) -> Result<(), TaskBusError> {
@@ -213,7 +258,11 @@ impl Rng {
     }
 }
 
-const STATUSES: [ProviderStatus; 3] = [ProviderStatus::Pending, ProviderStatus::InProgress, ProviderStatus::Done];
+const STATUSES: [ProviderStatus; 3] = [
+    ProviderStatus::Pending,
+    ProviderStatus::InProgress,
+    ProviderStatus::Done,
+];
 
 struct Schedule {
     seed: u64,
@@ -236,8 +285,20 @@ fn schedule(seed: u64, lag: Option<u64>) -> Schedule {
         .collect();
     let lag = lag.unwrap_or_else(|| r.below(3));
     let faulty_passes = 4 + r.below(6);
-    let change = (r.below(2) == 0).then(|| (r.below(faulty_passes), r.below(n as u64) as usize, STATUSES[r.below(3) as usize]));
-    Schedule { seed, intents, lag, faulty_passes, change }
+    let change = (r.below(2) == 0).then(|| {
+        (
+            r.below(faulty_passes),
+            r.below(n as u64) as usize,
+            STATUSES[r.below(3) as usize],
+        )
+    });
+    Schedule {
+        seed,
+        intents,
+        lag,
+        faulty_passes,
+        change,
+    }
 }
 
 fn root(tag: &str) -> PathBuf {
@@ -264,7 +325,9 @@ fn open(path: &std::path::Path, mutation: Mutation) -> OutboxAdapter {
 /// Rows that belong to `intent`: its bare title, or its title plus a token.
 fn rows_of<'a>(rows: &'a [(String, String)], intent: &Intent) -> Vec<&'a (String, String)> {
     let tokened = format!("{} [fp:", intent.title);
-    rows.iter().filter(|(t, _)| *t == intent.title || t.starts_with(&tokened)).collect()
+    rows.iter()
+        .filter(|(t, _)| *t == intent.title || t.starts_with(&tokened))
+        .collect()
 }
 
 fn check_safety(fake: &FakeProvider, intents: &[Intent], when: &str) -> Result<(), String> {
@@ -272,11 +335,17 @@ fn check_safety(fake: &FakeProvider, intents: &[Intent], when: &str) -> Result<(
     for i in intents {
         let mine = rows_of(&rows, i);
         if mine.len() > 1 {
-            return Err(format!("P1 violated {when}: {} rows for {:?}", mine.len(), i.title));
+            return Err(format!(
+                "P1 violated {when}: {} rows for {:?}",
+                mine.len(),
+                i.title
+            ));
         }
         for (title, _) in mine {
             if extract_token(title).ok().map(|(k, _)| k) != Some(i.key) {
-                return Err(format!("P3 violated {when}: row {title:?} does not carry its token"));
+                return Err(format!(
+                    "P3 violated {when}: row {title:?} does not carry its token"
+                ));
             }
         }
     }
@@ -303,7 +372,9 @@ fn run_schedule(mutation: Mutation, s: &Schedule) -> Result<u64, String> {
         if let Some((at, ix, status)) = s.change {
             if at == pass {
                 intents[ix].status = status;
-                adapter.enqueue(intents[ix].clone()).map_err(|e| e.to_string())?;
+                adapter
+                    .enqueue(intents[ix].clone())
+                    .map_err(|e| e.to_string())?;
             }
         }
         match adapter.run_once(&fake).now_or_never() {
@@ -324,11 +395,18 @@ fn run_schedule(mutation: Mutation, s: &Schedule) -> Result<u64, String> {
     for i in &intents {
         let mine = rows_of(&rows, i);
         if mine.len() != 1 {
-            return Err(format!("P2 violated: {} rows for {:?} after the faults stopped", mine.len(), i.title));
+            return Err(format!(
+                "P2 violated: {} rows for {:?} after the faults stopped",
+                mine.len(),
+                i.title
+            ));
         }
         let got = labels.status(Some(&mine[0].1));
         if got != i.status {
-            return Err(format!("P2 violated: {:?} is {got:?}, want {:?}", i.title, i.status));
+            return Err(format!(
+                "P2 violated: {:?} is {got:?}, want {:?}",
+                i.title, i.status
+            ));
         }
     }
     Ok(crashes)
@@ -338,7 +416,8 @@ fn run_schedule(mutation: Mutation, s: &Schedule) -> Result<u64, String> {
 fn check_adapter(mutation: Mutation, seeds: std::ops::Range<u64>) -> Result<u64, String> {
     let mut crashes = 0;
     for seed in seeds {
-        crashes += run_schedule(mutation, &schedule(seed, None)).map_err(|e| format!("seed {seed}: {e}"))?;
+        crashes += run_schedule(mutation, &schedule(seed, None))
+            .map_err(|e| format!("seed {seed}: {e}"))?;
     }
     Ok(crashes)
 }
@@ -372,7 +451,10 @@ fn mutant_without_the_token_in_the_title_is_caught() {
 /// Extra rows (beyond one per intent) after a schedule.
 fn duplicates(fake: &FakeProvider, intents: &[Intent]) -> u64 {
     let rows = fake.rows();
-    intents.iter().map(|i| rows_of(&rows, i).len().saturating_sub(1) as u64).sum()
+    intents
+        .iter()
+        .map(|i| rows_of(&rows, i).len().saturating_sub(1) as u64)
+        .sum()
 }
 
 /// The naive driver: remembers (durably) which intents got an Ok create
@@ -389,9 +471,12 @@ fn naive_duplicates(s: &Schedule) -> u64 {
             if created[i] {
                 continue;
             }
-            match fake.create("project-1", &intent.title, None, "2026-10-15").now_or_never() {
-                Some(Ok(_)) => created[i] = true,
-                Some(Err(_)) | None => {} // error or crash: retry next pass
+            // Only an Ok response counts; an error or a crash is retried next pass.
+            if let Some(Ok(_)) = fake
+                .create("project-1", &intent.title, None, "2026-10-15")
+                .now_or_never()
+            {
+                created[i] = true;
             }
         }
     }
@@ -438,8 +523,18 @@ fn synthetic_duplicates_per_1000_schedules_naive_vs_adapter() {
     let t_adapter = t1.elapsed();
     println!("SYNTHETIC: 1000 fault schedules, lag 0-2 list calls, retry_after_passes 3");
     println!("driver\tschedules_with_duplicate\tduplicate_rows\twall_ms");
-    println!("naive create-retry\t{}\t{}\t{}", naive.0, naive.1, t_naive.as_millis());
-    println!("outbox adapter\t{}\t{}\t{}", adapter.0, adapter.1, t_adapter.as_millis());
+    println!(
+        "naive create-retry\t{}\t{}\t{}",
+        naive.0,
+        naive.1,
+        t_naive.as_millis()
+    );
+    println!(
+        "outbox adapter\t{}\t{}\t{}",
+        adapter.0,
+        adapter.1,
+        t_adapter.as_millis()
+    );
     assert_eq!(adapter, (0, 0));
     assert!(naive.1 > 0, "the schedules must provoke the duplicate case");
 }
@@ -454,13 +549,20 @@ fn synthetic_boundary_list_lag_equal_to_the_cooldown_can_duplicate() {
     let (safe, _) = tally(Some(lag - 1), adapter_duplicates);
     println!("SYNTHETIC boundary: lag {lag} -> {with_dup} schedules / {rows} duplicate rows; lag {} -> {safe}", lag - 1);
     assert_eq!(safe, 0);
-    assert!(with_dup > 0, "lag >= retry_after_passes is outside the guarantee");
+    assert!(
+        with_dup > 0,
+        "lag >= retry_after_passes is outside the guarantee"
+    );
 }
 
 // ─── targeted cases ─────────────────────────────────────────────────────────
 
 fn one_intent(status: ProviderStatus) -> Intent {
-    Intent { key: fnv1a_64(b"targeted"), title: "Ship the thing".into(), status }
+    Intent {
+        key: fnv1a_64(b"targeted"),
+        title: "Ship the thing".into(),
+        status,
+    }
 }
 
 #[test]
@@ -473,7 +575,12 @@ fn enqueue_is_durable_and_never_calls_the_provider() {
     drop(a);
     let a = open(&path, Mutation::None);
     assert_eq!(a.intents(), &[one_intent(ProviderStatus::Pending)]);
-    assert_eq!(a.events(), &[OutboxEvent::Enqueued { key: one_intent(ProviderStatus::Pending).key }]);
+    assert_eq!(
+        a.events(),
+        &[OutboxEvent::Enqueued {
+            key: one_intent(ProviderStatus::Pending).key
+        }]
+    );
 }
 
 #[test]
@@ -490,8 +597,18 @@ fn timeout_after_server_side_create_does_not_duplicate() {
         a.run_once(&fake).now_or_never().unwrap().unwrap();
     }
     assert_eq!(rows_of(&fake.rows(), &intent).len(), 1);
-    assert!(a.events().iter().any(|e| matches!(e, OutboxEvent::CreateAcked { .. })), "adopted");
-    assert!(a.events().iter().any(|e| matches!(e, OutboxEvent::Acked { .. })), "settled");
+    assert!(
+        a.events()
+            .iter()
+            .any(|e| matches!(e, OutboxEvent::CreateAcked { .. })),
+        "adopted"
+    );
+    assert!(
+        a.events()
+            .iter()
+            .any(|e| matches!(e, OutboxEvent::Acked { .. })),
+        "settled"
+    );
 }
 
 #[test]
@@ -518,12 +635,21 @@ fn crash_between_create_and_ack_resumes_from_the_log_without_duplicate() {
     {
         let mut a = open(&path, Mutation::None);
         a.enqueue(intent.clone()).unwrap();
-        assert!(a.run_once(&fake).now_or_never().is_none(), "the pass dies inside create");
-        assert_eq!(a.events().last(), Some(&OutboxEvent::CreateSent { key: intent.key }));
+        assert!(
+            a.run_once(&fake).now_or_never().is_none(),
+            "the pass dies inside create"
+        );
+        assert_eq!(
+            a.events().last(),
+            Some(&OutboxEvent::CreateSent { key: intent.key })
+        );
     } // the adapter is gone; only the log remains
     let mut a = open(&path, Mutation::None);
     let first = a.run_once(&fake).now_or_never().unwrap().unwrap();
-    assert_eq!(first.orphans_cooled, 1, "row still hidden by lag: cool down, do not re-create");
+    assert_eq!(
+        first.orphans_cooled, 1,
+        "row still hidden by lag: cool down, do not re-create"
+    );
     for _ in 0..6 {
         a.run_once(&fake).now_or_never().unwrap().unwrap();
     }
@@ -542,7 +668,10 @@ fn a_settled_intent_reopens_when_its_status_changes() {
     for _ in 0..3 {
         a.run_once(&fake).now_or_never().unwrap().unwrap();
     }
-    assert!(a.events().iter().any(|e| matches!(e, OutboxEvent::Acked { .. })));
+    assert!(a
+        .events()
+        .iter()
+        .any(|e| matches!(e, OutboxEvent::Acked { .. })));
     a.enqueue(one_intent(ProviderStatus::Done)).unwrap();
     for _ in 0..3 {
         a.run_once(&fake).now_or_never().unwrap().unwrap();
@@ -560,10 +689,20 @@ fn every_record_round_trips_through_the_codec() {
     let events = [
         OutboxEvent::Enqueued { key: k },
         OutboxEvent::CreateSent { key: k },
-        OutboxEvent::CreateAcked { key: k, provider_id: "op-7\t|x".into(), status: ProviderStatus::InProgress },
-        OutboxEvent::StatusSent { key: k, status: ProviderStatus::Done },
+        OutboxEvent::CreateAcked {
+            key: k,
+            provider_id: "op-7\t|x".into(),
+            status: ProviderStatus::InProgress,
+        },
+        OutboxEvent::StatusSent {
+            key: k,
+            status: ProviderStatus::Done,
+        },
         OutboxEvent::Acked { key: k },
-        OutboxEvent::Failed { key: k, retry_after_ticks: 9 },
+        OutboxEvent::Failed {
+            key: k,
+            retry_after_ticks: 9,
+        },
         OutboxEvent::Ticked { key: k },
     ];
     for e in events {
@@ -572,6 +711,12 @@ fn every_record_round_trips_through_the_codec() {
             _ => panic!("{e:?} did not round-trip"),
         }
     }
-    let i = Intent { key: k, title: "t é".into(), status: ProviderStatus::Done };
-    assert!(matches!(decode(&encode(&Record::Intent(i.clone()))), Some(Record::Intent(b)) if b == i));
+    let i = Intent {
+        key: k,
+        title: "t é".into(),
+        status: ProviderStatus::Done,
+    };
+    assert!(
+        matches!(decode(&encode(&Record::Intent(i.clone()))), Some(Record::Intent(b)) if b == i)
+    );
 }

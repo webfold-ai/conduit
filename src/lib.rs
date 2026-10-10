@@ -10,6 +10,7 @@ pub mod capability;
 pub mod client;
 pub mod codemode;
 pub mod federation;
+pub mod gated_queue;
 pub mod hcom;
 pub mod hooks;
 pub mod privacy;
