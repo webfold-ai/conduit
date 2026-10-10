@@ -200,8 +200,14 @@ impl ToolGate {
         side_effects: Vec<String>,
     ) -> Decision {
         let mut p = ActionProposal::zero_cost(purpose);
-        p.capability = Capability { name: capability.to_owned(), side_effects, max_unit_cost: Dec::ZERO };
-        self.engine.authorize(&AgentContext::no_budget(tenant_id), &p).await
+        p.capability = Capability {
+            name: capability.to_owned(),
+            side_effects,
+            max_unit_cost: Dec::ZERO,
+        };
+        self.engine
+            .authorize(&AgentContext::no_budget(tenant_id), &p)
+            .await
     }
 }
 
