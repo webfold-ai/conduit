@@ -737,9 +737,11 @@ dependencies = [
  "reqwest 0.12.28",
  "ring",
  "rquickjs 0.11.0",
+ "sangdb-log",
  "serde",
  "serde_json",
  "taskbus-outbox",
+ "taskq",
  "telos-policy",
  "thiserror 2.0.21",
  "tokio",
@@ -4243,6 +4245,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "sangdb-log"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
+
+[[package]]
 name = "schannel"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5135,6 +5142,18 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "taskbus-outbox"
+version = "0.1.0"
+
+[[package]]
+name = "taskq"
+version = "0.1.0"
+dependencies = [
+ "sangdb-log",
+ "taskq-core",
+]
+
+[[package]]
+name = "taskq-core"
 version = "0.1.0"
 
 [[package]]

@@ -43,12 +43,10 @@
 //! records the first appended only after a [`TaskQueue::refresh`] call
 //! (or `tail`-style read).
 //!
-//! ## Compatibility
+//! ## Importing a legacy hcom ledger
 //!
-//! The [`compat`] module contains a one-shot migrator that imports the
-//! legacy `conduit::hcom` ledger (a kleis `kvlog` AOF with `hcom:` keys
-//! containing `S\t<key>\t<hex>` lines) into the queue's event stream.
-//! See [`compat::import_hcom_kvlog`].
+//! Lives in `conduit::hcom::import_legacy_ledger`, beside the format it
+//! reads (it uses kleis' own kvlog reader). This crate has no importer.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::needless_pass_by_value)]
@@ -435,14 +433,23 @@ impl TaskQueue {
         // handle have been appended to the file. The next `append()`
         // would return the stale offset and increment `end` from there,
         // corrupting the file.
-        let _recovery = self.log.replay_into_end()?;
+        //
+        // Validate from `start` (a frame boundary this handle already
+        // validated), not from 0: a refresh costs the new bytes only, not
+        // the whole log, which is what keeps `claim` off the O(ledger) path.
+        let _recovery = self.log.replay_into_end_from(start)?;
         Ok(())
     }
 
     /// Append a new task to the queue. Returns the assigned `task_id`
     /// (the log offset of the `Enqueued` record, collision-free across
-    /// processes by construction).
+    /// handles by construction).
+    ///
+    /// Refreshes first: the id is computed from this handle's view of the
+    /// log end, so a handle that skipped another handle's appends would
+    /// mint an id that is not the offset the record actually lands at.
     pub fn enqueue(&mut self, target: &str, payload: &[u8]) -> io::Result<u64> {
+        self.refresh()?;
         // task_id == log offset of the upcoming Enqueued record. We can
         // only know that offset after computing the size of the
         // payload record (and its 8-byte sangdb-log frame header) that
@@ -457,52 +464,70 @@ impl TaskQueue {
         let payload_bytes = encode_payload(task_id, payload);
         let actual_payload_offset = self.log.append(&payload_bytes).map_err(ioerr_writer)?;
         debug_assert_eq!(actual_payload_offset, payload_offset);
-
-        let enq_bytes = encode_event(&Event::Enqueued {
-            task_id,
-            target: target.to_owned(),
-            payload_offset,
-            payload_len: payload.len() as u64,
-        });
-        let actual_enq_offset = self.log.append(&enq_bytes).map_err(ioerr_writer)?;
-        debug_assert_eq!(actual_enq_offset, task_id);
-
-        // Apply to the local fold so the caller sees the task
-        // immediately.
-        self.state.apply(&Event::Enqueued {
-            task_id,
-            target: target.to_owned(),
-            payload_offset,
-            payload_len: payload.len() as u64,
-        });
         self.payloads.insert(task_id, payload.to_vec());
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        // Sync only on EveryRecord policy. Manual/GroupCommit batches.
-        if matches!(self.policy, sangdb_log::FsyncPolicy::EveryRecord) {
-            let _ = maybe_sync(&mut self.log, self.policy);
-        }
+
+        self.append_apply(Event::Enqueued {
+            task_id,
+            target: target.to_owned(),
+            payload_offset,
+            payload_len: payload.len() as u64,
+        })?;
+        debug_assert!(self.state.state_of(task_id).is_some());
+        maybe_sync(&mut self.log, self.policy)?;
         Ok(task_id)
     }
 
-    /// Claim the oldest Pending task whose `retry_at <= now` (FIFO by
-    /// `enqueued_at_offset`, then by `task_id`). Refreshes first so any
-    /// other handle's appended events are folded in.
+    /// Claim the oldest claimable task at `now` (FIFO by
+    /// `enqueued_at_offset`, then by `task_id`): Pending with
+    /// `retry_at <= now`, or Leased with an expired deadline. Refreshes
+    /// first so any other handle's appended events are folded in.
+    ///
+    /// Logs `Tick { now }` then `Claimed`, the same two events
+    /// [`State::claim`] folds, so a replay fires the same lease expiries.
     pub fn claim(&mut self, worker: &str, now: u64) -> io::Result<Option<Claim>> {
         self.refresh()?;
-        let result = self.state.claim(worker, now);
-        if let Some(c) = result.as_ref() {
-            let bytes = encode_event(&Event::Claimed {
-                task_id: c.task_id,
-                worker: worker.to_owned(),
-                deadline_tick: c.deadline,
-            });
-            let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-            self.next_offset = self.log.end_offset();
-            self.state.set_last_offset(self.next_offset);
-            let _ = maybe_sync(&mut self.log, self.policy);
+        self.claim_unrefreshed(worker, now)
+    }
+
+    /// Claim the named task (not the FIFO head) if it is claimable at
+    /// `now`. `None` when it is unknown, Done, Dead, retrying later, or
+    /// under a lease that has not expired.
+    pub fn claim_task(
+        &mut self,
+        task_id: u64,
+        worker: &str,
+        now: u64,
+    ) -> io::Result<Option<Claim>> {
+        self.refresh()?;
+        if !self.state.is_claimable(task_id, now) {
+            return Ok(None);
         }
-        Ok(result)
+        self.lease(task_id, worker, now)
+    }
+
+    fn claim_unrefreshed(&mut self, worker: &str, now: u64) -> io::Result<Option<Claim>> {
+        match self.state.next_claimable(now) {
+            Some(task_id) => self.lease(task_id, worker, now),
+            None => Ok(None),
+        }
+    }
+
+    fn lease(&mut self, task_id: u64, worker: &str, now: u64) -> io::Result<Option<Claim>> {
+        let deadline = now.saturating_add(DEFAULT_LEASE_TICKS);
+        self.append_apply(Event::Tick { now })?;
+        self.append_apply(Event::Claimed {
+            task_id,
+            worker: worker.to_owned(),
+            deadline_tick: deadline,
+        })?;
+        maybe_sync(&mut self.log, self.policy)?;
+        let fence = self.state.fence_of(task_id);
+        Ok(match self.state.state_of(task_id) {
+            Some(TaskState::Leased { worker: w, deadline: d }) if w == worker && *d == deadline => {
+                Some(Claim { task_id, deadline, fence, worker: worker.to_owned() })
+            }
+            _ => None,
+        })
     }
 
     /// Worker extends its lease to a new `deadline_tick`. `fence` must
@@ -513,25 +538,13 @@ impl TaskQueue {
         fence: Fence,
         deadline_tick: u64,
     ) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Heartbeat { task_id, fence, deadline_tick });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Heartbeat { task_id, fence, deadline_tick })
     }
 
     /// Worker successfully completed the task. The task transitions to
     /// `Done` and is no longer reclaimable.
     pub fn done(&mut self, task_id: u64, fence: Fence) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Done { task_id, fence });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Done { task_id, fence })
     }
 
     /// Worker could not complete the task; it is returned to the queue
@@ -543,34 +556,36 @@ impl TaskQueue {
         fence: Fence,
         retry_at_tick: u64,
     ) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Failed { task_id, fence, retry_at_tick });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Failed { task_id, fence, retry_at_tick })
     }
 
     /// Worker voluntarily released the task. It is returned to the
     /// queue with no failure counted.
     pub fn release(&mut self, task_id: u64, fence: Fence) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Released { task_id, fence });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Released { task_id, fence })
     }
 
-    /// Append a `Tick { now }` event — fold-only.
+    /// Append a `Tick { now }` event (fires lease expiry in the fold).
     pub fn tick(&mut self, now: u64) -> io::Result<()> {
-        let bytes = encode_event(&Event::Tick { now });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
+        self.mutate(Event::Tick { now })
+    }
+
+    /// Refresh, append one event, fold it into this handle's own state.
+    fn mutate(&mut self, ev: Event) -> io::Result<()> {
+        self.refresh()?;
+        self.append_apply(ev)?;
+        maybe_sync(&mut self.log, self.policy)
+    }
+
+    /// Append `ev` and fold it into the local state. Every record this
+    /// handle writes goes through here, so the handle never skips its own
+    /// writes: `next_offset` only moves past a record that has been folded.
+    fn append_apply(&mut self, ev: Event) -> io::Result<()> {
+        let bytes = encode_event(&ev);
+        self.log.append(&bytes).map_err(ioerr_writer)?;
+        self.state.apply(&ev);
         self.next_offset = self.log.end_offset();
         self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
         Ok(())
     }
 
@@ -593,19 +608,7 @@ impl TaskQueue {
     ) -> io::Result<Option<Claim>> {
         // Mutant: skip refresh() so the local fold is stale relative
         // to whatever the other handle has appended.
-        let result = self.state.claim(worker, now);
-        if let Some(c) = result.as_ref() {
-            let bytes = encode_event(&Event::Claimed {
-                task_id: c.task_id,
-                worker: worker.to_owned(),
-                deadline_tick: c.deadline,
-            });
-            let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-            self.next_offset = self.log.end_offset();
-            self.state.set_last_offset(self.next_offset);
-            let _ = maybe_sync(&mut self.log, self.policy);
-        }
-        Ok(result)
+        self.claim_unrefreshed(worker, now)
     }
 
     /// Read the payload bytes for a claimed task.
@@ -630,164 +633,6 @@ fn maybe_sync(log: &mut sangdb_log::Log<sangdb_log::FileWriter>, policy: sangdb_
     match policy {
         sangdb_log::FsyncPolicy::EveryRecord => log.sync().map_err(ioerr_writer),
         _ => Ok(()),
-    }
-}
-
-// ─── compat: hcom ledger import ─────────────────────────────────────────────
-
-/// Compatibility module — imports a legacy `conduit::hcom` ledger (a kleis
-/// `kvlog` AOF with `hcom:` keys containing `S\t<key>\t<hex>` lines) into
-/// the queue's event stream.
-pub mod compat {
-    use super::*;
-    use std::io::{BufRead, BufReader};
-
-    /// Migration report.
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub struct ImportReport {
-        pub tasks_imported: u64,
-        pub tasks_skipped: u64,
-        pub bytes_imported: u64,
-    }
-
-    /// Walk `kvlog_path` (a kleis `kvlog` AOF) and append every
-    /// `fleet|task|...|hash` entry as an `Enqueued` event on `queue`.
-    pub fn import_hcom_kvlog<P: AsRef<Path>>(
-        queue: &mut TaskQueue,
-        kvlog_path: P,
-    ) -> io::Result<ImportReport> {
-        let path = kvlog_path.as_ref();
-        let f = fs::File::open(path)?;
-        let mut reader = BufReader::new(f);
-        let mut report = ImportReport::default();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let n = reader.read_line(&mut line)?;
-            if n == 0 {
-                break;
-            }
-            let trimmed = line.trim_end_matches(['\n', '\r']);
-            if !trimmed.starts_with("S\t") {
-                continue;
-            }
-            let parts: Vec<&str> = trimmed.splitn(3, '\t').collect();
-            if parts.len() != 3 {
-                continue;
-            }
-            let key = parts[1];
-            let key_parts: Vec<&str> = key.splitn(4, '|').collect();
-            if key_parts.len() < 3 || key_parts[0] != "fleet" || key_parts[1] != "task" {
-                report.tasks_skipped = report.tasks_skipped.saturating_add(1);
-                continue;
-            }
-            let hex = parts[2];
-            let bytes = decode_hex_body(hex);
-            if bytes.is_empty() {
-                report.tasks_skipped = report.tasks_skipped.saturating_add(1);
-                continue;
-            }
-            let target = extract_json_string_field(&bytes, "target").unwrap_or_else(|| "task".to_owned());
-            queue.enqueue(&target, &bytes)?;
-            report.tasks_imported = report.tasks_imported.saturating_add(1);
-            report.bytes_imported = report.bytes_imported.saturating_add(bytes.len() as u64);
-        }
-        Ok(report)
-    }
-
-    /// Tiny hand-rolled extractor for a string-valued JSON field. Looks
-    /// for `"<field>": "<value>"` in the body (where `<value>` is a
-    /// double-quoted JSON string with `\"` and `\\` escapes). Sufficient
-    /// for the well-formed legacy hcom bodies; falls back to `None` for
-    /// anything else. Pulling in a real JSON parser just for this is
-    /// not worth the dep in a one-shot migrator.
-    fn extract_json_string_field(body: &[u8], field: &str) -> Option<String> {
-        let needle = format!("\"{}\":\"", field);
-        let mut i = 0;
-        while i + needle.len() <= body.len() {
-            if &body[i..i + needle.len()] == needle.as_bytes() {
-                let mut j = i + needle.len();
-                let mut out = Vec::new();
-                while j < body.len() {
-                    let b = body[j];
-                    if b == b'\\' && j + 1 < body.len() {
-                        let next = body[j + 1];
-                        match next {
-                            b'"' => out.push(b'"'),
-                            b'\\' => out.push(b'\\'),
-                            b'/' => out.push(b'/'),
-                            b'n' => out.push(b'\n'),
-                            b't' => out.push(b'\t'),
-                            b'r' => out.push(b'\r'),
-                            b'b' => out.push(b'\x08'),
-                            b'f' => out.push(b'\x0c'),
-                            _ => {
-                                out.push(b'\\');
-                                out.push(next);
-                            }
-                        }
-                        j += 2;
-                    } else if b == b'"' {
-                        return String::from_utf8(out).ok();
-                    } else {
-                        out.push(b);
-                        j += 1;
-                    }
-                }
-                return None;
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn decode_hex_body(hex: &str) -> Vec<u8> {
-        let mut out = Vec::with_capacity(hex.len() / 2);
-        let bytes = hex.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            let hi = match hex_nibble(bytes[i]) {
-                Some(n) => n,
-                None => break, // bad high nibble — mirroring legacy hcom
-            };
-            // If the high nibble is the last byte, pad low with 0.
-            let lo = if i + 1 < bytes.len() {
-                match hex_nibble(bytes[i + 1]) {
-                    Some(n) => n,
-                    None => break, // bad low nibble
-                }
-            } else {
-                0
-            };
-            out.push((hi << 4) | lo);
-            i += 2;
-        }
-        out
-    }
-
-    fn hex_nibble(b: u8) -> Option<u8> {
-        match b {
-            b'0'..=b'9' => Some(b - b'0'),
-            b'a'..=b'f' => Some(b - b'a' + 10),
-            b'A'..=b'F' => Some(b - b'A' + 10),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn hex_decode_drops_bad_nibbles() {
-            // Mirrors legacy hcom: a bad nibble stops the decode at that
-            // byte (silently — no error). Malformed input maps to empty.
-            assert_eq!(decode_hex_body("zzzz"), Vec::<u8>::new());
-            assert_eq!(decode_hex_body("ab"), vec![0xab]);
-            assert_eq!(decode_hex_body("abcdef"), vec![0xab, 0xcd, 0xef]);
-            // Odd-length: trailing single char pads the high nibble.
-            assert_eq!(decode_hex_body("abc"), vec![0xab, 0xc0]);
-        }
     }
 }
 

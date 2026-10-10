@@ -13,6 +13,7 @@ pub mod federation;
 pub mod hcom;
 pub mod hooks;
 pub mod privacy;
+mod record_log;
 pub mod task_bus;
 pub mod task_bus_outbox;
 pub mod telos_gate;

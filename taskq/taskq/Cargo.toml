@@ -9,7 +9,9 @@ description = "Leased task queue adapter over sangdb-log. Replaces conduit::hcom
 
 [dependencies]
 taskq-core = { path = "../taskq-core" }
-sangdb-log = { git = "https://github.com/Ptyktos/sangdb", branch = "main", package = "sangdb-log" }
+# Pinned by rev (the commit taskq's lockfile already resolved) so conduit,
+# which depends on both taskq and sangdb-log, resolves one sangdb-log.
+sangdb-log = { git = "https://github.com/Ptyktos/sangdb", rev = "8db87b51fd728ccbcc40bac4efbefc3beec126b8", package = "sangdb-log" }
 
 [dev-dependencies]
 tempfile = "3"

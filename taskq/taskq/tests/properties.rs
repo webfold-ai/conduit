@@ -246,8 +246,20 @@ impl UnderTest for MutantQ3a {
         self.inner.enqueue_apply(target, payload_len)
     }
     fn claim(&mut self, worker: &str, now: u64) -> Option<Claim> {
-        // Mutant: do NOT run the expiry step; only walk pending.
+        // Mutant: the Tick's expiry never fires. Expiry lives in the fold's
+        // Tick arm, so the mutant restores every lease the Tick expired.
+        let leased: Vec<(u64, taskq_core::TaskEntry)> = self
+            .inner
+            .state
+            .tasks_ref()
+            .iter()
+            .filter(|(_, e)| matches!(e.state, taskq_core::TaskState::Leased { .. }))
+            .map(|(id, e)| (*id, e.clone()))
+            .collect();
         self.inner.state.apply(&Event::Tick { now });
+        for (id, e) in leased {
+            self.inner.state.tasks_mut().insert(id, e);
+        }
         let pending = self.inner.state.pending_ids();
         for id in pending {
             // Force-claim via test api without going through expiry.
@@ -295,19 +307,17 @@ impl UnderTest for MutantQ3b {
         self.inner.enqueue_apply(target, payload_len)
     }
     fn claim(&mut self, worker: &str, now: u64) -> Option<Claim> {
-        self.inner.state.apply(&Event::Tick { now });
-        // Mutant: each expiry bumps the fence TWICE (instead of once).
+        // Mutant: each expiry bumps the fence TWICE (instead of once): the
+        // fold's Tick fires the real expiry, then the mutant fires it again.
         let mut to_expire: Vec<u64> = Vec::new();
         for (id, entry) in self.inner.state.tasks_ref().iter() {
             let d = entry.state.leased_deadline();
             if d > 0 && d < now { to_expire.push(*id); }
         }
+        self.inner.state.apply(&Event::Tick { now });
         for id in to_expire {
             if let Some(entry) = self.inner.state.tasks_mut().get_mut(&id) {
-                if matches!(entry.state, taskq_core::TaskState::Leased { .. }) {
-                    entry.fence = entry.fence.saturating_add(2); // defect: +2 instead of +1
-                    entry.state = taskq_core::TaskState::Pending { retry_at: 0 };
-                }
+                entry.fence = entry.fence.saturating_add(1); // defect: second bump
             }
         }
         let pending = self.inner.state.pending_ids();
