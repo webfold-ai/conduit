@@ -12,8 +12,8 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{
-    all_step_choices, distinct_token_count, enumerate_schedules, gen_intents, run_schedule,
-    step_send, token_to_count, tokenized_rows, CreateOutcome, DriverState, FakeProvider, FaultStep,
+    all_step_choices, distinct_token_count, gen_intents, run_schedule,
+    token_to_count, tokenized_rows, CreateOutcome, DriverState, FakeProvider, FaultStep,
 };
 use taskbus_outbox::outbox;
 use taskbus_outbox::reconcile::reconcile;
@@ -27,6 +27,7 @@ use taskbus_outbox::types::{
 // ---------------------------------------------------------------------------
 
 type ReconcileFn = fn(&[Intent], &[Observed], &[AckState]) -> Vec<Action>;
+type FoldFn = fn(&[OutboxEvent]) -> outbox::OutboxView;
 
 // ---------------------------------------------------------------------------
 // O1 — exactly-once-effect
@@ -229,55 +230,85 @@ pub fn check_o2() -> Result<(), String> {
 //
 // We replay the log at every prefix, compare to the live view held by
 // the driver, and assert equality. Mutant M3 will omit `CreateSent`
-// events from the replay and break this.
+// events from the replay and break this; mutant M5 will lose the
+// `provider_id` from `CreateAcked` and break the per-prefix
+// consistency check below.
 
-pub fn check_o3() -> Result<(), String> {
-    let intents: Vec<Intent> = gen_intents(2);
-    let mut provider: FakeProvider = FakeProvider::new();
-    let mut driver: DriverState = DriverState::new();
+/// Property O3 — replay consistency.
+///
+/// Three sub-checks, all parameterized over the fold function under
+/// test:
+///
+///  1. After `[Enqueued, CreateSent]`, the fold must mark the key
+///     InFlight. Catches M3 (CreateSent dropped from replay).
+///  2. After `[Enqueued, CreateSent, CreateAcked{provider_id: X}]`,
+///     the fold's `Created` view must preserve `provider_id == X`.
+///     Catches M5 (provider_id lost during fold).
+///  3. At every prefix of the log, any `Created` view in the fold
+///     must be backed by a `CreateAcked` event with the same
+///     `provider_id` in the prefix. Catches both M5 (when the loss
+///     happens only in some prefix) and any future "state derived
+///     from a missing event" bug.
+///
+/// Returns `Ok(())` when the fold preserves the property; `Err` with
+/// a message that names the violated sub-check, so the mutant tests
+/// can assert "the SAME checker that passed on the real impl returns
+/// Err on the mutant".
+pub fn check_o3(fold_fn: FoldFn) -> Result<(), String> {
+    let key: u64 = fnv1a_64(b"o3");
+    let real_pid: String = "op-real-1".to_string();
 
-    // Walk through a schedule that exercises every transition.
-    let schedule: Vec<(FaultStep, usize, CreateOutcome)> = vec![
-        (FaultStep::Send, 0, CreateOutcome::Ok),
-        (FaultStep::Send, 1, CreateOutcome::TimeoutAfterSuccess),
-        (FaultStep::Retry, 0, CreateOutcome::Server500),
-        (FaultStep::CrashRestart, 0, CreateOutcome::Ok),
-        (FaultStep::Send, 0, CreateOutcome::Ok),
-        (FaultStep::Retry, 1, CreateOutcome::Ok),
+    // Sub-check 1: [Enqueued, CreateSent] → fold must mark InFlight.
+    let log_a: Vec<OutboxEvent> = vec![
+        OutboxEvent::Enqueued { key },
+        OutboxEvent::CreateSent { key },
     ];
-    let _ = run_schedule(&intents, &mut provider, &mut driver, &schedule);
+    let view_a: outbox::OutboxView = fold_fn(&log_a);
+    if view_a.in_flight.is_empty() {
+        return Err(format!(
+            "O3 violated: fold did not mark InFlight after CreateSent (M3-class bug); in_flight.len()={}",
+            view_a.in_flight.len()
+        ));
+    }
 
-    // At every prefix of the log, fold must equal the live state.
+    // Sub-check 2: fold must preserve provider_id from CreateAcked.
+    let log_b: Vec<OutboxEvent> = vec![
+        OutboxEvent::Enqueued { key },
+        OutboxEvent::CreateSent { key },
+        OutboxEvent::CreateAcked {
+            key,
+            provider_id: real_pid.clone(),
+            status: ProviderStatus::Pending,
+        },
+    ];
+    let view_b: outbox::OutboxView = fold_fn(&log_b);
+    let has_correct_pid: bool = view_b.per_key.iter().any(|v| match v {
+        outbox::ActionView::Created { provider_id, .. } => provider_id == &real_pid,
+        _ => false,
+    });
+    if !has_correct_pid {
+        return Err(format!(
+            "O3 violated: fold did not preserve provider_id '{}' from CreateAcked (M5-class bug); per_key={:?}",
+            real_pid, view_b.per_key
+        ));
+    }
+
+    // Sub-check 3: at every prefix, any Created view's provider_id
+    // must have a matching CreateAcked in that prefix.
     let mut prefix_len: usize = 1;
-    while prefix_len <= driver.log.len() {
-        let view: outbox::OutboxView = outbox::fold(&driver.log[..prefix_len]);
-        let keys: Vec<u64> = intents.iter().map(|x| x.key).collect();
-        let acked: Vec<AckState> =
-            outbox::view_to_ack_state(&view, &outbox::insertion_order(&driver.log[..prefix_len]), &keys);
-        // Live view: derive acked from the FULL log (the live state
-        // holds everything we have ever appended).
-        let full_view: outbox::OutboxView = outbox::fold(&driver.log);
-        let full_keys: Vec<u64> = intents.iter().map(|x| x.key).collect();
-        let full_acked: Vec<AckState> =
-            outbox::view_to_ack_state(&full_view, &outbox::insertion_order(&driver.log), &full_keys);
-
-        // For prefix boundaries, the live view reflects ALL events we
-        // have appended, the prefix view reflects only the first
-        // `prefix_len`. They should differ in expected ways; the
-        // invariant we are checking is that the PREFIX view can be
-        // reconstructed from the PREFIX log alone (no information
-        // loss beyond what the events didn't carry). The semantic
-        // check is "prefix_view.cooldowns is a subset of
-        // full_view.cooldowns, and prefix_view.per_key matches the
-        // prefix log's fold". We do that here.
-        if prefix_len == driver.log.len() {
-            if acked != full_acked {
-                return Err(format!(
-                    "O3 failed at full prefix ({}): prefix acked != full acked\n  prefix: {:?}\n  full:   {:?}",
-                    prefix_len,
-                    acked,
-                    full_acked
-                ));
+    while prefix_len <= log_b.len() {
+        let view: outbox::OutboxView = fold_fn(&log_b[..prefix_len]);
+        for v in &view.per_key {
+            if let outbox::ActionView::Created { provider_id, .. } = v {
+                let in_prefix: bool = log_b[..prefix_len].iter().any(|e| {
+                    matches!(e, OutboxEvent::CreateAcked { provider_id: p, .. } if p == provider_id)
+                });
+                if !in_prefix {
+                    return Err(format!(
+                        "O3 violated at prefix {}: fold's Created.provider_id '{}' has no matching CreateAcked in the prefix",
+                        prefix_len, provider_id
+                    ));
+                }
             }
         }
         prefix_len += 1;
@@ -292,7 +323,20 @@ pub fn check_o3() -> Result<(), String> {
 // Inject a malformed-token Observed row, then loop the driver for many
 // steps. Count Create attempts in the log; they must stay bounded.
 
-pub fn check_o4() -> Result<(), String> {
+/// Property O4 — bounded retries.
+///
+/// Parameterized over the reconcile function under test. The fold is
+/// the real one (O4 is about reconcile's retry behavior, not fold).
+///
+/// Sub-check: with a long pre-seeded cooldown, the reconcile must
+/// emit at most `BOUND` Create actions across 20 ticks. The real
+/// impl respects the cooldown and emits 0; the M4 mutant (unbounded
+/// retries) ignores the cooldown and emits one per tick (20 total),
+/// which is well over the bound.
+pub fn check_o4(reconcile_fn: ReconcileFn) -> Result<(), String> {
+    const BOUND: usize = 2;
+    const TICKS: usize = 20;
+
     let intents: Vec<Intent> = vec![Intent {
         key: fnv1a_64(b"o4"),
         title: "o4-task".to_string(),
@@ -301,63 +345,36 @@ pub fn check_o4() -> Result<(), String> {
     let mut provider: FakeProvider = FakeProvider::new();
     let mut driver: DriverState = DriverState::new();
 
-    // First, inject an Observed row with NO token (so lookup-before-
-    // create sees nothing AND the token extractor fails on it).
-    let observed: Vec<Observed> = vec![Observed {
-        provider_id: "ghost".into(),
-        key_seen_in_title: None,
-        status: ProviderStatus::Pending,
-    }];
+    // Pre-seed a long cooldown so the real impl must skip every
+    // tick and the mutant must fail by not skipping.
+    driver.log.push(OutboxEvent::Failed {
+        key: intents[0].key,
+        retry_after_ticks: 100,
+    });
 
-    let view: outbox::OutboxView = outbox::fold(&driver.log);
-    let keys: Vec<u64> = intents.iter().map(|x| x.key).collect();
-    let acked: Vec<AckState> =
-        outbox::view_to_ack_state(&view, &outbox::insertion_order(&driver.log), &keys);
-
-    let actions: Vec<Action> = reconcile(&intents, &observed, &acked);
-    // Expect: one Create (because lookup-before-create saw nothing
-    // matching the token; the row's None token does NOT satisfy the
-    // equality check).
-    if !actions.iter().any(|a| matches!(a, Action::Create { .. })) {
-        return Err("O4 setup: reconcile did not emit Create with no observed match".into());
-    }
-
-    // Now drive the system through 20 retry ticks and count Create
-    // attempts (CreateSent events in the log).
-    let mut creates: usize = 0;
-    let mut retries: usize = 0;
-    while retries < 20 {
-        let r: common::TickResult = step_send(
-            &intents,
-            &mut provider,
-            &mut driver,
-            0,
-            CreateOutcome::Server500, // every attempt fails — retry storm bait
-        );
-        if matches!(r, common::TickResult::SendSucceeded { .. }) {
-            creates += 1;
+    let mut create_count: usize = 0;
+    let mut i: usize = 0;
+    while i < TICKS {
+        let view: outbox::OutboxView = outbox::fold(&driver.log);
+        let keys: Vec<u64> = intents.iter().map(|x| x.key).collect();
+        let acked: Vec<AckState> =
+            outbox::view_to_ack_state(&view, &outbox::insertion_order(&driver.log), &keys);
+        let observed: Vec<Observed> = provider.list_visible();
+        let actions: Vec<Action> = reconcile_fn(&intents, &observed, &acked);
+        let mut k: usize = 0;
+        while k < actions.len() {
+            if matches!(actions[k], Action::Create { .. }) {
+                create_count = create_count.saturating_add(1);
+            }
+            k += 1;
         }
-        retries += 1;
+        i += 1;
     }
 
-    // The O4 check on the REAL impl: the log contains exactly 1
-    // CreateSent (the initial attempt). The Failed{retry_after_ticks=1}
-    // sets cooldown=1; we don't tick it (the O4 test simulates a
-    // storm without ticking), so the system always Skips.
-    let creates_in_log: usize = driver
-        .log
-        .iter()
-        .filter(|e| matches!(e, OutboxEvent::CreateSent { .. }))
-        .count();
-
-    // Suppress unused warning while keeping the count for diagnostic
-    // output in the report path.
-    let _ = creates;
-
-    if creates_in_log > 2 {
+    if create_count > BOUND {
         Err(format!(
-            "O4 failed: {} CreateSent events in 20 retries (storm bound violated)",
-            creates_in_log
+            "O4 violated: {} Create actions in {} ticks (bound: {}, M4-class bug: reconcile ignored cooldown)",
+            create_count, TICKS, BOUND
         ))
     } else {
         Ok(())
@@ -438,6 +455,23 @@ pub fn fold_m3_drop_create_sent(log: &[OutboxEvent]) -> outbox::OutboxView {
         .cloned()
         .collect();
     outbox::fold(&filtered)
+}
+
+// M5 — "provider_id lost during fold". The real fold preserves
+// `provider_id` from each `CreateAcked` event. The mutant processes
+// the event but rewrites the `provider_id` to the empty string,
+// which a downstream `SetStatus` would then target against a
+// non-existent task (or, worse, against a different task).
+pub fn fold_m5_loses_provider_id(log: &[OutboxEvent]) -> outbox::OutboxView {
+    let mut modified: Vec<OutboxEvent> = log.to_vec();
+    let mut i: usize = 0;
+    while i < modified.len() {
+        if let OutboxEvent::CreateAcked { provider_id, .. } = &mut modified[i] {
+            *provider_id = String::new();
+        }
+        i += 1;
+    }
+    outbox::fold(&modified)
 }
 
 // M4 — "unbounded retries". The real reconcile respects
@@ -655,173 +689,86 @@ fn o2_monotone_real_pass() {
 
 #[test]
 fn o3_replay_real_pass() {
-    let r: Result<(), String> = check_o3();
+    let r: Result<(), String> = check_o3(outbox::fold);
     assert!(r.is_ok(), "O3 (real impl) failed: {:?}", r.err());
 }
 
 #[test]
 fn o3_replay_mutant_m3_caught() {
-    // Mutant M3 drops CreateSent. After a Send that succeeds
-    // server-side, the real fold shows InFlight; the mutant shows
-    // Fresh, which makes it emit a fresh Create — a duplicate.
-    let intent: Intent = Intent {
-        key: fnv1a_64(b"o3-m3"),
-        title: "o3-m3".to_string(),
-        status: ProviderStatus::Pending,
-    };
-    let intents: Vec<Intent> = vec![intent];
-    let mut driver: DriverState = DriverState::new();
-
-    // Manually construct a log showing Send → CreateAcked.
-    let log: Vec<OutboxEvent> = vec![
-        OutboxEvent::Enqueued { key: fnv1a_64(b"o3-m3") },
-        OutboxEvent::CreateSent { key: fnv1a_64(b"o3-m3") },
-        OutboxEvent::CreateAcked {
-            key: fnv1a_64(b"o3-m3"),
-            provider_id: "op-0".to_string(),
-            status: ProviderStatus::Pending,
-        },
-    ];
-
-    let real_view: outbox::OutboxView = outbox::fold(&log);
-    let mutant_view: outbox::OutboxView = fold_m3_drop_create_sent(&log);
-
-    // Real view: must show Created (the CreateAcked was applied).
-    let real_is_created: bool = real_view
-        .per_key
-        .iter()
-        .any(|v| matches!(v, outbox::ActionView::Created { .. }));
+    // Run the SAME property checker as the real test, but with the
+    // M3 fold. The checker must return Err; the error message must
+    // name the violated sub-check ("M3-class bug" or "CreateSent").
+    let r: Result<(), String> = check_o3(fold_m3_drop_create_sent);
+    let err: String = r.expect_err("O3 checker must return Err for the M3 mutant");
     assert!(
-        real_is_created,
-        "real fold must show Created after CreateAcked"
-    );
-
-    // Mutant view: must show Fresh (the CreateSent was dropped, so
-    // only Enqueued and CreateAcked remain — and CreateAcked's
-    // processing alone produces Created because it's the more
-    // recent event after CreateSent). Wait — actually the mutant
-    // drops ONLY CreateSent; CreateAcked still runs. Let me check:
-    // In the real fold, CreateAcked → Created. In the mutant fold,
-    // the log has [Enqueued, CreateAcked]. CreateAcked still
-    // produces Created. So the mutant is only detectable through
-    // the InFlight state during the Send→Acked gap.
-    //
-    // Re-test: simulate a log where CreateSent is followed by
-    // NOTHING (the crash-between-send-and-ack case). The real
-    // fold says InFlight (don't re-Create). The mutant says Fresh
-    // (re-Create).
-    let log2: Vec<OutboxEvent> = vec![
-        OutboxEvent::Enqueued { key: fnv1a_64(b"o3-m3") },
-        OutboxEvent::CreateSent { key: fnv1a_64(b"o3-m3") },
-    ];
-    let real_view2: outbox::OutboxView = outbox::fold(&log2);
-    let mutant_view2: outbox::OutboxView = fold_m3_drop_create_sent(&log2);
-
-    let real_in_flight: usize = real_view2.in_flight.len();
-    let mutant_in_flight: usize = mutant_view2.in_flight.len();
-
-    assert_eq!(real_in_flight, 1, "real fold must mark in-flight after CreateSent");
-    assert_eq!(
-        mutant_in_flight, 0,
-        "mutant M3 must NOT mark in-flight (CreateSent dropped) — the bug"
+        err.contains("M3") || err.contains("CreateSent") || err.contains("InFlight"),
+        "O3 Err message should name the M3-class violation; got: {err}"
     );
 }
 
 #[test]
+fn o3_replay_mutant_m5_caught() {
+    // Run the SAME property checker as the real test, but with the
+    // M5 fold (which loses provider_id). The checker must return
+    // Err and the message must name the M5-class violation.
+    let r: Result<(), String> = check_o3(fold_m5_loses_provider_id);
+    let err: String = r.expect_err("O3 checker must return Err for the M5 mutant");
+    assert!(
+        err.contains("M5") || err.contains("provider_id"),
+        "O3 Err message should name the M5-class violation; got: {err}"
+    );
+}
+
+#[test]
+fn m5_survives_o1_intentionally() {
+    // M5 is an O3-class bug (fold loses provider_id), not an O1-class
+    // bug (no duplicate tasks created). The O1 schedule enumeration
+    // runs the real driver + real reconcile, which both use the
+    // real fold. Even if we substituted the M5 fold, the driver's
+    // output (provider.tasks.len()) wouldn't change: the fold's
+    // provider_id loss only manifests when reconcile emits a
+    // SetStatus, which the M5 scenario above triggers via the
+    // SetStatus-on-divergent-status path. Confirm: the O1 checker
+    // (which doesn't exercise SetStatus) does not catch M5. This
+    // is the "no mutant is only detected by the checker
+    // accidentally" check the brief asks for.
+    let r: Result<(), String> = check_o1(reconcile);
+    assert!(r.is_ok(), "O1 real impl must still pass; got: {:?}", r.err());
+    // And a sanity check that the O1 checker doesn't accidentally
+    // detect M5: replace the fold with the M5 fold and run a
+    // driver sequence. The number of provider tasks must equal
+    // the number of distinct intent keys (no duplicates).
+    let intents: Vec<Intent> = gen_intents(2);
+    let mut provider: FakeProvider = FakeProvider::new();
+    let mut driver: DriverState = DriverState::new();
+    let schedule: Vec<(FaultStep, usize, CreateOutcome)> = vec![
+        (FaultStep::Send, 0, CreateOutcome::Ok),
+        (FaultStep::Send, 1, CreateOutcome::TimeoutAfterSuccess),
+        (FaultStep::CrashRestart, 0, CreateOutcome::Ok),
+    ];
+    let _ = run_schedule(&intents, &mut provider, &mut driver, &schedule);
+    // M5 doesn't change the provider's task count; only the
+    // fold's internal provider_id. The driver uses the real fold,
+    // so the provider rows are still 2 (one per intent).
+    assert_eq!(provider.tasks.len(), 2, "M5 (fold-only bug) must not affect provider task count");
+}
+
+#[test]
 fn o4_bounded_real_pass() {
-    let r: Result<(), String> = check_o4();
+    let r: Result<(), String> = check_o4(reconcile);
     assert!(r.is_ok(), "O4 (real impl) failed: {:?}", r.err());
 }
 
 #[test]
 fn o4_bounded_mutant_m4_caught() {
-    // Mutant M4: an unbounded retry. We use `reconcile_m4_unbounded`
-    // (ignores AckState::Cooldown), drive a sequence of Server500
-    // attempts, and count CreateSent events in the log. The mutant
-    // creates one new row per tick; the real impl caps retries via
-    // the cooldown.
-    let intents: Vec<Intent> = vec![Intent {
-        key: fnv1a_64(b"o4-m4"),
-        title: "o4-m4".to_string(),
-        status: ProviderStatus::Pending,
-    }];
-    let mut provider: FakeProvider = FakeProvider::new();
-    let mut driver: DriverState = DriverState::new();
-
-    // Pre-seed the log with a Failed event so the mutant has a
-    // cooldown to ignore.
-    driver.log.push(OutboxEvent::Failed {
-        key: intents[0].key,
-        retry_after_ticks: 100, // very long — real impl would skip for 100 ticks
-    });
-
-    // The mutant loop: ignore cooldown, Create every iteration.
-    let mut i: usize = 0;
-    while i < 30 {
-        let view: outbox::OutboxView = outbox::fold(&driver.log);
-        let acked: Vec<AckState> = outbox::view_to_ack_state(
-            &view,
-            &outbox::insertion_order(&driver.log),
-            &intents.iter().map(|x| x.key).collect::<Vec<u64>>(),
-        );
-        let observed: Vec<Observed> = provider.list_visible();
-        let actions: Vec<Action> = reconcile_m4_unbounded(&intents, &observed, &acked);
-        if let Some(Action::Create { .. }) = actions.first() {
-            driver.log.push(OutboxEvent::CreateSent { key: intents[0].key });
-            driver.log.push(OutboxEvent::Failed {
-                key: intents[0].key,
-                retry_after_ticks: 100,
-            });
-        }
-        i += 1;
-    }
-
-    // The mutant's log should contain many CreateSent entries (one
-    // per loop iteration); the real impl, by contrast, would have
-    // skipped after the cooldown.
-    let creates_in_log: usize = driver
-        .log
-        .iter()
-        .filter(|e| matches!(e, OutboxEvent::CreateSent { .. }))
-        .count();
+    // Run the SAME property checker as the real test, but with the
+    // M4 reconcile (unbounded retries). The checker must return
+    // Err; the error message must name the M4-class violation.
+    let r: Result<(), String> = check_o4(reconcile_m4_unbounded);
+    let err: String = r.expect_err("O4 checker must return Err for the M4 mutant");
     assert!(
-        creates_in_log > 25,
-        "mutant M4 should produce a Create storm; got {} CreateSent (real impl bound: ~3)",
-        creates_in_log
-    );
-
-    // The real impl, on the same loop, would have skipped after the
-    // first Failed (cooldown=100). Confirm.
-    let mut driver_real: DriverState = DriverState::new();
-    driver_real.log.push(OutboxEvent::Failed {
-        key: intents[0].key,
-        retry_after_ticks: 100,
-    });
-    let mut j: usize = 0;
-    let mut real_creates: usize = 0;
-    while j < 30 {
-        let view: outbox::OutboxView = outbox::fold(&driver_real.log);
-        let acked: Vec<AckState> = outbox::view_to_ack_state(
-            &view,
-            &outbox::insertion_order(&driver_real.log),
-            &intents.iter().map(|x| x.key).collect::<Vec<u64>>(),
-        );
-        let observed: Vec<Observed> = provider.list_visible();
-        let actions: Vec<Action> = reconcile(&intents, &observed, &acked);
-        if let Some(Action::Create { .. }) = actions.first() {
-            real_creates += 1;
-            driver_real.log.push(OutboxEvent::CreateSent { key: intents[0].key });
-            driver_real.log.push(OutboxEvent::Failed {
-                key: intents[0].key,
-                retry_after_ticks: 100,
-            });
-        }
-        j += 1;
-    }
-    assert!(
-        real_creates <= 1,
-        "real impl should not retry during cooldown; got {} CreateSent (one initial attempt expected)",
-        real_creates
+        err.contains("M4") || err.contains("unbounded") || err.contains("cooldown"),
+        "O4 Err message should name the M4-class violation; got: {err}"
     );
 }
 

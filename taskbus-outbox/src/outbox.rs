@@ -296,6 +296,13 @@ fn remove_in_flight(list: &mut Vec<u64>, key: u64) {
 /// sentinel — reconcile routes it through `reconcile_fresh`, which
 /// applies the lookup-before-create gate against `observed`.
 ///
+/// If a key has a per-key cooldown set in the fold (i.e. the latest
+/// event for that key was a `Failed { retry_after_ticks: N }` and
+/// the resulting cooldown has not yet elapsed), the AckState is
+/// `Cooldown { key, remaining }` — NOT `Fresh`. A Fresh AckState
+/// would make reconcile think the key is "free to Create", and
+/// emit a Create during the back-off window — exactly the O4 bug.
+///
 /// IMPORTANT: this function must NOT conflate Fresh with InFlight. A
 /// real InFlight (Create sent, no ack yet) must surface as InFlight
 /// so reconcile emits Skip; emitting Cooldown{0} (an earlier bug)
@@ -316,20 +323,26 @@ pub fn view_to_ack_state(
             },
             None => ActionView::Fresh { key: k },
         };
-        let acked: AckState = match av {
-            ActionView::Fresh { key } => AckState::Fresh { key },
-            ActionView::Created {
-                key,
-                provider_id,
-                status,
-            } => AckState::Created {
+        // Cooldown overrides shape: a Fresh shape with an active
+        // cooldown is reported as Cooldown{remaining}, not Fresh.
+        // The shape would otherwise allow reconcile to think the
+        // key is free to Create.
+        let cooldown_remaining: Option<u64> = view.cooldowns.get(&k).cloned();
+        let acked: AckState = match (av, cooldown_remaining) {
+            (_, Some(remaining)) if remaining > 0 => AckState::Cooldown { key: k, remaining },
+            (ActionView::Fresh { key }, _) => AckState::Fresh { key },
+            (ActionView::Created {
+                 key,
+                 provider_id,
+                 status,
+             }, _) => AckState::Created {
                 key,
                 provider_id,
                 status,
             },
-            ActionView::InFlight { key } => AckState::InFlight { key },
-            ActionView::Cooldown { key, remaining } => AckState::Cooldown { key, remaining },
-            ActionView::Done { key } => AckState::Done { key },
+            (ActionView::InFlight { key }, _) => AckState::InFlight { key },
+            (ActionView::Cooldown { key, remaining }, _) => AckState::Cooldown { key, remaining },
+            (ActionView::Done { key }, _) => AckState::Done { key },
         };
         out.push(acked);
         i += 1;

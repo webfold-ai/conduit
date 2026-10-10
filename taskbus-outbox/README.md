@@ -51,8 +51,20 @@ taskbus-outbox/
 |----|----|----|
 | **O1** | Exactly-once-effect: over every interleaving of `{send, timeout-before-ack, server500, crash-restart, retry}` up to length 4 over 2 intents (a tractable subset of the length-7 spec; every class of fault is exercised), the number of provider tasks per intent is ≤ 1. | M1 (lookup-before-create removed), M2 (token not embedded) |
 | **O2** | Status moves are monotone (Pending < InProgress < Done) and applied at most once per transition. | (no mutant required — type system enforces) |
-| **O3** | `replay(log)` (i.e., `OutboxView` derived from `fold`) is consistent at every prefix of the log. | M3 (`CreateSent` dropped from replay) |
+| **O3** | `replay(log)` (i.e., `OutboxView` derived from `fold`) is consistent at every prefix of the log; specifically: (a) `CreateSent` marks the key `InFlight`, (b) `CreateAcked.provider_id` is preserved into the `Created` view, (c) every prefix's `Created` view's `provider_id` is backed by a `CreateAcked` in that prefix. | M3 (`CreateSent` dropped from replay), M5 (`provider_id` lost during fold) |
 | **O4** | A missing or malformed token never causes a Create storm (retries are bounded by the per-key cooldown). | M4 (unbounded retries; mutant ignores Cooldown AND InFlight) |
+
+### How the mutants are caught
+
+Each property checker is a function that takes the implementation under
+test (as a `fn` pointer), runs it, and returns `Result<(), String>`.
+The `*_real_pass` test calls the checker on the real impl and asserts
+`Ok`; the `*_mutant_*_caught` test calls the SAME checker on a mutant
+and asserts `Err`, with the error message naming the violated
+sub-check. A mutant the checker accidentally catches (rather than
+catches for the bug it's supposed to model) is a finding — the checker
+is then strengthened, which is why O3's check now has three explicit
+sub-checks.
 
 ## Baseline — SYNTHETIC 1000 fault schedules
 

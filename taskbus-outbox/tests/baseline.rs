@@ -12,11 +12,10 @@ mod common;
 use std::time::Instant;
 
 use common::{
-    distinct_token_count, gen_intents, run_schedule, step_send, CreateOutcome, DriverState,
+    distinct_token_count, gen_intents, run_schedule, CreateOutcome, DriverState,
     FakeProvider, FaultStep,
 };
 use taskbus_outbox::token::fnv1a_64;
-use taskbus_outbox::types::OutboxEvent;
 
 /// The CURRENT (pre-outbox) "naive" create path: it does no
 /// lookup-before-create, no token, no outbox. It just calls
