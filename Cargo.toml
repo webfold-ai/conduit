@@ -77,5 +77,16 @@ agent-loop = { git = "https://github.com/Ptyktos/agent-loop", rev = "59ea740bb8d
 # Cisco interop surface. Lifted from Nasiko-Labs/nasiko into conduit::a2a.
 a2a-protocol-types = "0.14"
 
+# taskbus-outbox — the pure, std-only core of an idempotent Operately
+# mirror (token-embedded, lookup-before-create, replay-safe outbox).
+# Lives in its own crate with its own [workspace] table (members = [])
+# so it can be tested without dragging conduit's drifted deps in.
+# The async adapter at src/task_bus_outbox.rs drives this core over
+# TaskProvider; both are listed under COULD NOT TEST in
+# taskbus-outbox/README.md because conduit itself does not build at
+# the moment (telos_client / memoryfold::git_history drift, see
+# ARCHITECTURE.md's "Open blocker" section).
+taskbus-outbox = { path = "./taskbus-outbox" }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }

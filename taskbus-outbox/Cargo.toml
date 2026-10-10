@@ -1,0 +1,32 @@
+[workspace]
+members = []
+# Intentionally EMPTY — this crate is detached from the parent conduit
+# workspace on purpose, so `cargo test` here does not pull in
+# telos_client, memoryfold::git_history, kleis, transport, or any of
+# the other siblings that are out of scope (and out of build) for
+# this delivery. See COULD_NOT_TEST in the README.
+
+[package]
+name        = "taskbus-outbox"
+version     = "0.1.0"
+edition     = "2021"
+description = "Pure, std-only, Aeneas-extractable core of an idempotent Operately mirror (token-embedded, lookup-before-create, replay-safe outbox)."
+license     = "Apache-2.0"
+
+[lib]
+name    = "taskbus_outbox"
+path    = "src/lib.rs"
+
+# Intentionally NO dependencies. The crate is std-only — that is the
+# contract. Pulling in `serde`, `chrono`, `tokio`, or any other crate
+# here would silently re-introduce the coupling this crate was
+# extracted to avoid.
+[dependencies]
+
+# Same: tests are pure std as well.
+[dev-dependencies]
+
+[profile.release]
+opt-level = 3
+lto       = "thin"
+codegen-units = 1

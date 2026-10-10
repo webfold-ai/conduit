@@ -16,3 +16,4 @@ pub mod hooks;
 pub mod task_bus;
 pub mod tool_registry;
 pub mod hcom;
+pub mod task_bus_outbox;
