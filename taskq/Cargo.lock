@@ -81,7 +81,7 @@ dependencies = [
 [[package]]
 name = "sangdb-log"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sangdb?branch=main#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
+source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
 
 [[package]]
 name = "taskq"
