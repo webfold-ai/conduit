@@ -7,11 +7,11 @@
 // that cannot come back stays listed here with the precise reason.
 //
 // STILL GATED (removed from this file until restored):
-//   artifact      needs `memoryfold::git_history` + `caretaker-evidence`
 //   (tool_registry + privacy restored below)
 pub mod a2a;
 pub mod agent_loop_dispatch;
 pub mod agent_skill;
+pub mod artifact;
 pub mod client;
 pub mod codemode;
 pub mod federation;

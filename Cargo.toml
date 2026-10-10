@@ -40,6 +40,14 @@ hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity", rev = "2c36b995c
 # the rev memoryfold pins.
 kleis = { git = "https://github.com/Ptyktos/kleis", rev = "a696e1df11c1a600eb5c6d291a21ddfc0995585f" }
 
+# Caretaker-evidence — ED25519-signed audit trail for every artifact publish.
+# Records who/what/where — never the artifact body (the sha256 in
+# ArtifactPublishedEvent is the content-addressed handle, the actual
+# bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
+# crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
+# is not used by this member, so it is never fetched).
+caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "e99755f858cd30e4fbb5bb3c1cc34969570910cd" }
+
 # ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
 # `tool_registry` uses to screen caller arguments before they egress to a
 # provider. Lives in the Ptyktos/aim workspace; rev is aim's tip (1ab27ad) at
