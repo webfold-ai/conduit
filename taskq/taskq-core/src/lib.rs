@@ -20,9 +20,8 @@
 //!
 //! Tasks start Pending immediately after an [`Event::Enqueued`]. They become
 //! `Leased` when [`State::claim`] runs against them and the worker holds the
-//! lease until [`State::done`]/[`State::fail`]/[`State::release`] (or an
-//! expiry via the next call to [`State::claim`] bumps the fence back to
-//! Pending).
+//! lease until [`State::done`]/[`State::fail`]/[`State::release`] (or a Tick past
+//! its deadline returns it to Pending with a bumped fence).
 //!
 //! All events — including `Enqueued` — carry `task_id: u64`. The id is the
 //! log offset where the `Enqueued` event was appended, which is unique by
@@ -31,11 +30,10 @@
 //! scheme that collided across processes.
 //!
 //! The pure fold has no clock. Time is supplied explicitly via
-//! [`Event::Tick { now }`]; an expiry is fired only when the next
-//! [`State::claim`] call observes a `Leased` task whose `deadline < now`,
-//! transitions it back to `Pending`, and bumps the fence. This matches the
-//! brief's "expiry is explicit via a Tick{now} event so the fold has no
-//! clock."
+//! [`Event::Tick { now }`]; folding a Tick fires expiry: every `Leased` task
+//! whose `deadline < now` transitions back to `Pending` and its fence is
+//! bumped. [`State::claim`] is `Tick { now }` followed by `Claimed`, and the
+//! adapter logs both, so expiry replays exactly as it happened live.
 //!
 //! ## Aeneas-extractability
 //!
@@ -49,7 +47,8 @@
 //!
 //! The fold tracks a per-task `fence: u64` integer in the [`TaskEntry`]
 //! (independent of [`TaskState`], which only carries the visible state). A
-//! fresh claim bumps fence to `fence + 1`; expiry also bumps fence. A
+//! fresh claim bumps fence to `fence + 1`; expiry also bumps fence; nothing
+//! ever resets it, so a fence value is never reissued for a task. A
 //! stale-fence heartbeat/done/fail/release is dropped silently (the fold
 //! records the event offset in the event log so it can be replayed
 //! identically, but the state stays unchanged).
@@ -472,8 +471,9 @@ impl State {
             Event::Done { task_id, fence } => {
                 if let Some(entry) = self.tasks.get_mut(&task_id) {
                     if entry.fence_matches(fence) {
+                        // The fence is kept, never reset: fences are
+                        // monotonic per task so a fence is never reissued.
                         entry.state = TaskState::Done;
-                        entry.fence = 0;
                     }
                 }
             }
@@ -482,7 +482,10 @@ impl State {
                     if entry.fence_matches(fence) {
                         entry.failures = entry.failures.saturating_add(1);
                         let next = entry.failures;
-                        entry.fence = 0;
+                        // Fence kept (monotonic): resetting it to 0 let the
+                        // next claim reissue fence 1, so a delayed Done from
+                        // the failed holder was accepted against the new
+                        // holder's lease.
                         entry.state = if next >= self.max_failures {
                             TaskState::Dead
                         } else {
@@ -494,14 +497,82 @@ impl State {
             Event::Released { task_id, fence } => {
                 if let Some(entry) = self.tasks.get_mut(&task_id) {
                     if entry.fence_matches(fence) {
-                        entry.fence = 0;
+                        // Fence kept (monotonic), as for Failed.
                         entry.state = TaskState::Pending { retry_at: 0 };
                     }
                 }
             }
             Event::Tick { now } => {
                 self.now = now;
+                // Expiry is part of the fold, not a side effect of a query:
+                // every lease whose deadline is before `now` returns to
+                // Pending with a bumped fence. Because the adapter logs the
+                // Tick before the Claimed it precedes, a replay of the log
+                // fires exactly the expiries the live handle fired.
+                for entry in self.tasks.values_mut() {
+                    if let TaskState::Leased { deadline, .. } = entry.state {
+                        if deadline < now {
+                            entry.fence = entry.fence.saturating_add(1);
+                            entry.state = TaskState::Pending { retry_at: 0 };
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    /// The task the next [`State::claim`] at `now` would lease, without
+    /// changing anything: the oldest task (FIFO by enqueue offset) that is
+    /// Pending with `retry_at <= now`, or Leased with an expired deadline
+    /// (`deadline < now`, which the claim's Tick returns to Pending first).
+    pub fn next_claimable(&self, now: u64) -> Option<u64> {
+        let mut best: Option<(u64, u64)> = None;
+        for (id, entry) in self.tasks.iter() {
+            if Self::claimable_entry(entry, now) {
+                let key = (entry.enqueued_at_offset, *id);
+                if best.map_or(true, |b| key < b) {
+                    best = Some(key);
+                }
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// `true` if `task_id` exists and a claim at `now` would lease it.
+    pub fn is_claimable(&self, task_id: u64, now: u64) -> bool {
+        self.tasks
+            .get(&task_id)
+            .is_some_and(|e| Self::claimable_entry(e, now))
+    }
+
+    fn claimable_entry(entry: &TaskEntry, now: u64) -> bool {
+        match entry.state {
+            TaskState::Pending { retry_at } => retry_at <= now,
+            TaskState::Leased { deadline, .. } => deadline < now,
+            TaskState::Done | TaskState::Dead => false,
+        }
+    }
+
+    /// Lease `task_id` specifically (not the FIFO head) if it is claimable
+    /// at `now`. Same event sequence as [`State::claim`]:
+    /// `Tick { now }` then `Claimed`.
+    pub fn claim_task(&mut self, task_id: u64, worker: &str, now: u64) -> Option<Claim> {
+        self.apply(&Event::Tick { now });
+        if !self.is_claimable(task_id, now) {
+            return None;
+        }
+        self.lease(task_id, worker, now)
+    }
+
+    fn lease(&mut self, task_id: u64, worker: &str, now: u64) -> Option<Claim> {
+        let deadline = now.saturating_add(DEFAULT_LEASE_TICKS);
+        self.apply(&Event::Claimed { task_id, worker: worker.to_owned(), deadline_tick: deadline });
+        let entry = self.tasks.get(&task_id)?;
+        match &entry.state {
+            TaskState::Leased { worker: w, deadline: d } if w == worker && *d == deadline => {
+                Some(Claim { task_id, deadline, fence: entry.fence, worker: worker.to_owned() })
+            }
+            _ => None,
         }
     }
 
@@ -510,56 +581,14 @@ impl State {
     /// First fires expiry: any task that is `Leased` with `deadline < now`
     /// has its fence bumped and transitions back to Pending (Q3: expiry
     /// fires exactly once per lease, no double-bump).
+    ///
+    /// Implemented as exactly the events the adapter logs — `Tick { now }`
+    /// (which fires expiry) then `Claimed` for [`State::next_claimable`] — so
+    /// the in-memory result and a replay of those two events agree.
     pub fn claim(&mut self, worker: &str, now: u64) -> Option<Claim> {
-        // Step 1: expire stale leases.
-        let mut to_expire: Vec<u64> = Vec::new();
-        for (id, entry) in self.tasks.iter() {
-            if let TaskState::Leased { deadline, .. } = entry.state {
-                if deadline < now {
-                    to_expire.push(*id);
-                }
-            }
-        }
-        for id in to_expire {
-            if let Some(entry) = self.tasks.get_mut(&id) {
-                if matches!(entry.state, TaskState::Leased { .. }) {
-                    entry.fence = entry.fence.saturating_add(1);
-                    entry.state = TaskState::Pending { retry_at: 0 };
-                }
-            }
-        }
-        self.now = now;
-
-        // Step 2: walk pending in FIFO order, pick the first eligible.
-        let pending = self.pending_ids();
-        for id in pending {
-            let entry = match self.tasks.get_mut(&id) {
-                Some(e) => e,
-                None => continue,
-            };
-            match entry.state {
-                TaskState::Pending { retry_at } => {
-                    if retry_at > now {
-                        continue;
-                    }
-                    let new_fence = entry.fence.saturating_add(1);
-                    entry.fence = new_fence;
-                    let deadline = now.saturating_add(DEFAULT_LEASE_TICKS);
-                    entry.state = TaskState::Leased {
-                        worker: worker.to_owned(),
-                        deadline,
-                    };
-                    return Some(Claim {
-                        task_id: id,
-                        deadline,
-                        fence: new_fence,
-                        worker: worker.to_owned(),
-                    });
-                }
-                _ => continue,
-            }
-        }
-        None
+        self.apply(&Event::Tick { now });
+        let task_id = self.next_claimable(now)?;
+        self.lease(task_id, worker, now)
     }
 }
 

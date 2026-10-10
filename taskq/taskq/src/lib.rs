@@ -435,14 +435,23 @@ impl TaskQueue {
         // handle have been appended to the file. The next `append()`
         // would return the stale offset and increment `end` from there,
         // corrupting the file.
-        let _recovery = self.log.replay_into_end()?;
+        //
+        // Validate from `start` (a frame boundary this handle already
+        // validated), not from 0: a refresh costs the new bytes only, not
+        // the whole log, which is what keeps `claim` off the O(ledger) path.
+        let _recovery = self.log.replay_into_end_from(start)?;
         Ok(())
     }
 
     /// Append a new task to the queue. Returns the assigned `task_id`
     /// (the log offset of the `Enqueued` record, collision-free across
-    /// processes by construction).
+    /// handles by construction).
+    ///
+    /// Refreshes first: the id is computed from this handle's view of the
+    /// log end, so a handle that skipped another handle's appends would
+    /// mint an id that is not the offset the record actually lands at.
     pub fn enqueue(&mut self, target: &str, payload: &[u8]) -> io::Result<u64> {
+        self.refresh()?;
         // task_id == log offset of the upcoming Enqueued record. We can
         // only know that offset after computing the size of the
         // payload record (and its 8-byte sangdb-log frame header) that
@@ -457,52 +466,70 @@ impl TaskQueue {
         let payload_bytes = encode_payload(task_id, payload);
         let actual_payload_offset = self.log.append(&payload_bytes).map_err(ioerr_writer)?;
         debug_assert_eq!(actual_payload_offset, payload_offset);
-
-        let enq_bytes = encode_event(&Event::Enqueued {
-            task_id,
-            target: target.to_owned(),
-            payload_offset,
-            payload_len: payload.len() as u64,
-        });
-        let actual_enq_offset = self.log.append(&enq_bytes).map_err(ioerr_writer)?;
-        debug_assert_eq!(actual_enq_offset, task_id);
-
-        // Apply to the local fold so the caller sees the task
-        // immediately.
-        self.state.apply(&Event::Enqueued {
-            task_id,
-            target: target.to_owned(),
-            payload_offset,
-            payload_len: payload.len() as u64,
-        });
         self.payloads.insert(task_id, payload.to_vec());
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        // Sync only on EveryRecord policy. Manual/GroupCommit batches.
-        if matches!(self.policy, sangdb_log::FsyncPolicy::EveryRecord) {
-            let _ = maybe_sync(&mut self.log, self.policy);
-        }
+
+        self.append_apply(Event::Enqueued {
+            task_id,
+            target: target.to_owned(),
+            payload_offset,
+            payload_len: payload.len() as u64,
+        })?;
+        debug_assert!(self.state.state_of(task_id).is_some());
+        maybe_sync(&mut self.log, self.policy)?;
         Ok(task_id)
     }
 
-    /// Claim the oldest Pending task whose `retry_at <= now` (FIFO by
-    /// `enqueued_at_offset`, then by `task_id`). Refreshes first so any
-    /// other handle's appended events are folded in.
+    /// Claim the oldest claimable task at `now` (FIFO by
+    /// `enqueued_at_offset`, then by `task_id`): Pending with
+    /// `retry_at <= now`, or Leased with an expired deadline. Refreshes
+    /// first so any other handle's appended events are folded in.
+    ///
+    /// Logs `Tick { now }` then `Claimed`, the same two events
+    /// [`State::claim`] folds, so a replay fires the same lease expiries.
     pub fn claim(&mut self, worker: &str, now: u64) -> io::Result<Option<Claim>> {
         self.refresh()?;
-        let result = self.state.claim(worker, now);
-        if let Some(c) = result.as_ref() {
-            let bytes = encode_event(&Event::Claimed {
-                task_id: c.task_id,
-                worker: worker.to_owned(),
-                deadline_tick: c.deadline,
-            });
-            let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-            self.next_offset = self.log.end_offset();
-            self.state.set_last_offset(self.next_offset);
-            let _ = maybe_sync(&mut self.log, self.policy);
+        self.claim_unrefreshed(worker, now)
+    }
+
+    /// Claim the named task (not the FIFO head) if it is claimable at
+    /// `now`. `None` when it is unknown, Done, Dead, retrying later, or
+    /// under a lease that has not expired.
+    pub fn claim_task(
+        &mut self,
+        task_id: u64,
+        worker: &str,
+        now: u64,
+    ) -> io::Result<Option<Claim>> {
+        self.refresh()?;
+        if !self.state.is_claimable(task_id, now) {
+            return Ok(None);
         }
-        Ok(result)
+        self.lease(task_id, worker, now)
+    }
+
+    fn claim_unrefreshed(&mut self, worker: &str, now: u64) -> io::Result<Option<Claim>> {
+        match self.state.next_claimable(now) {
+            Some(task_id) => self.lease(task_id, worker, now),
+            None => Ok(None),
+        }
+    }
+
+    fn lease(&mut self, task_id: u64, worker: &str, now: u64) -> io::Result<Option<Claim>> {
+        let deadline = now.saturating_add(DEFAULT_LEASE_TICKS);
+        self.append_apply(Event::Tick { now })?;
+        self.append_apply(Event::Claimed {
+            task_id,
+            worker: worker.to_owned(),
+            deadline_tick: deadline,
+        })?;
+        maybe_sync(&mut self.log, self.policy)?;
+        let fence = self.state.fence_of(task_id);
+        Ok(match self.state.state_of(task_id) {
+            Some(TaskState::Leased { worker: w, deadline: d }) if w == worker && *d == deadline => {
+                Some(Claim { task_id, deadline, fence, worker: worker.to_owned() })
+            }
+            _ => None,
+        })
     }
 
     /// Worker extends its lease to a new `deadline_tick`. `fence` must
@@ -513,25 +540,13 @@ impl TaskQueue {
         fence: Fence,
         deadline_tick: u64,
     ) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Heartbeat { task_id, fence, deadline_tick });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Heartbeat { task_id, fence, deadline_tick })
     }
 
     /// Worker successfully completed the task. The task transitions to
     /// `Done` and is no longer reclaimable.
     pub fn done(&mut self, task_id: u64, fence: Fence) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Done { task_id, fence });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Done { task_id, fence })
     }
 
     /// Worker could not complete the task; it is returned to the queue
@@ -543,34 +558,36 @@ impl TaskQueue {
         fence: Fence,
         retry_at_tick: u64,
     ) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Failed { task_id, fence, retry_at_tick });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Failed { task_id, fence, retry_at_tick })
     }
 
     /// Worker voluntarily released the task. It is returned to the
     /// queue with no failure counted.
     pub fn release(&mut self, task_id: u64, fence: Fence) -> io::Result<()> {
-        self.refresh()?;
-        let bytes = encode_event(&Event::Released { task_id, fence });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-        self.next_offset = self.log.end_offset();
-        self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
-        Ok(())
+        self.mutate(Event::Released { task_id, fence })
     }
 
-    /// Append a `Tick { now }` event — fold-only.
+    /// Append a `Tick { now }` event (fires lease expiry in the fold).
     pub fn tick(&mut self, now: u64) -> io::Result<()> {
-        let bytes = encode_event(&Event::Tick { now });
-        let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
+        self.mutate(Event::Tick { now })
+    }
+
+    /// Refresh, append one event, fold it into this handle's own state.
+    fn mutate(&mut self, ev: Event) -> io::Result<()> {
+        self.refresh()?;
+        self.append_apply(ev)?;
+        maybe_sync(&mut self.log, self.policy)
+    }
+
+    /// Append `ev` and fold it into the local state. Every record this
+    /// handle writes goes through here, so the handle never skips its own
+    /// writes: `next_offset` only moves past a record that has been folded.
+    fn append_apply(&mut self, ev: Event) -> io::Result<()> {
+        let bytes = encode_event(&ev);
+        self.log.append(&bytes).map_err(ioerr_writer)?;
+        self.state.apply(&ev);
         self.next_offset = self.log.end_offset();
         self.state.set_last_offset(self.next_offset);
-        let _ = maybe_sync(&mut self.log, self.policy);
         Ok(())
     }
 
@@ -593,19 +610,7 @@ impl TaskQueue {
     ) -> io::Result<Option<Claim>> {
         // Mutant: skip refresh() so the local fold is stale relative
         // to whatever the other handle has appended.
-        let result = self.state.claim(worker, now);
-        if let Some(c) = result.as_ref() {
-            let bytes = encode_event(&Event::Claimed {
-                task_id: c.task_id,
-                worker: worker.to_owned(),
-                deadline_tick: c.deadline,
-            });
-            let _off = self.log.append(&bytes).map_err(ioerr_writer)?;
-            self.next_offset = self.log.end_offset();
-            self.state.set_last_offset(self.next_offset);
-            let _ = maybe_sync(&mut self.log, self.policy);
-        }
-        Ok(result)
+        self.claim_unrefreshed(worker, now)
     }
 
     /// Read the payload bytes for a claimed task.
