@@ -1,0 +1,24 @@
+[package]
+name = "taskq"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Leased task queue adapter over sangdb-log. Replaces conduit::hcom"
+
+[dependencies]
+taskq-core = { path = "../taskq-core" }
+sangdb-log = { git = "https://github.com/Ptyktos/sangdb", branch = "main", package = "sangdb-log" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lib]
+name = "taskq"
+path = "src/lib.rs"
+
+[[bench]]
+name = "bench"
+harness = false
+path = "benches/bench.rs"
