@@ -32,6 +32,10 @@ pub enum TaskBusError {
     EmptyResponse,
     #[error("{0:?} is not a valid YYYY-MM-DD date")]
     InvalidDate(String),
+    /// The call failed below the API (timeout, connection reset, 5xx) — the
+    /// caller cannot tell whether the provider applied it.
+    #[error("provider transport error: {0}")]
+    Transport(String),
 }
 
 /// A tracker that can create, list, and move tasks. Operately is the only
