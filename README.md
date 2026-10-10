@@ -14,7 +14,8 @@ Ptyktos artifact/context surfaces.
 | Ptyktos skill/schema adapters (Addy Osmani, Hallmark, Matt Pocock, ECC, System Design Primer) | `agent_skill` | Folded into this crate |
 | TypeScript code mode over a tool catalog | `codemode` | Implemented |
 | Caller-side hooks, audit records, redaction examples | `hooks` | Implemented |
-| Artifact server and hcom event ledger | `artifact`, `hcom` | Source retained; exports temporarily disabled while the `bedrock`/SangDB dependency is incompatible |
+| Artifact server | `artifact` | Implemented (kleis kvlog storage) |
+| hcom bus and leased task queue | `hcom` (on `taskq/`) | Implemented: tasks in a `taskq` leased queue, bus events in a sangdb-log; legacy `hcom_task_*` functions are deprecated shims; a pre-taskq `hcom.kvlog` is imported once on first open |
 
 ## Hosted catalog
 
