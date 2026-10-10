@@ -82,6 +82,18 @@ a2a-protocol-types = "0.14"
 # ARCHITECTURE.md's "Open blocker" section).
 taskbus-outbox = { path = "./taskbus-outbox" }
 
+# telos-policy — the Cedar + GoRules ZEN + P&L engine behind
+# `conduit::telos_gate` (tools/call gating); `PolicyEngine::authorize` is async.
+# Ptyktos/telos@e2aed4b is the newest rev whose telos-policy resolves without
+# sibling or absolute path deps (from f449f9e on it declares
+# `apeiron = { path = "/home/ctown/orca/apeiron" }` and `../../hashtrinity`,
+# which cannot resolve from a git dependency). This is telos-policy directly,
+# not the telos-client facade: telos-client (and telos-receipt) depend on
+# memoryfold at gitlab.tas.twn.network, which neither [patch] nor cargo source
+# replacement can redirect without a vendored lockfile, and the gate never uses
+# the receipt persistence that dependency exists for.
+telos-policy = { git = "https://github.com/Ptyktos/telos", rev = "e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d" }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
 

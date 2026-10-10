@@ -20,5 +20,6 @@ pub mod capability;
 pub mod hooks;
 pub mod privacy;
 pub mod task_bus;
+pub mod telos_gate;
 pub mod task_bus_outbox;
 pub mod tool_registry;
