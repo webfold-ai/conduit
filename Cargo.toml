@@ -74,12 +74,10 @@ a2a-protocol-types = "0.14"
 # taskbus-outbox — the pure, std-only core of an idempotent Operately
 # mirror (token-embedded, lookup-before-create, replay-safe outbox).
 # Lives in its own crate with its own [workspace] table (members = [])
-# so it can be tested without dragging conduit's drifted deps in.
-# The async adapter at src/task_bus_outbox.rs drives this core over
-# TaskProvider; both are listed under COULD NOT TEST in
-# taskbus-outbox/README.md because conduit itself does not build at
-# the moment (telos_client / memoryfold::git_history drift, see
-# ARCHITECTURE.md's "Open blocker" section).
+# so it can be tested on its own. The async adapter at
+# src/task_bus_outbox.rs drives this core over TaskProvider; conduit now
+# builds and tests on the box, so that adapter is covered by `cargo test`
+# here (taskbus-outbox/README.md's COULD NOT TEST list predates that).
 taskbus-outbox = { path = "./taskbus-outbox" }
 
 # telos-policy — the Cedar + GoRules ZEN + P&L engine behind
