@@ -25,40 +25,34 @@ ring = "0.17"
 # Pinned to fix/enum-forward-compat, not master: three real decode bugs (an
 # unrecognized enum value, and two fields the catalog mis-typed as plain
 # strings) surfaced testing against a live deployment and are fixed there —
-# see github.com/TWN-Systems/operately-rs/pull/1. Move this to a `rev` on
-# master once that merges.
-operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", branch = "fix/enum-forward-compat" }
+# see github.com/TWN-Systems/operately-rs/pull/1. rev = the tip of that branch
+# (67becec); move this to a rev on master once that merges.
+operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", rev = "67becec9e13439863af4ab00f66fc7018b6e6835" }
 base64 = "0.22"
 transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
-# hashtrinity has its own canonical home — it is NOT a package inside
-# Ptyktos/bedrock (that repo has exactly one package, "bedrock"). This is
-# bedrock's own upstream source for hashtrinity too (see its Cargo.toml),
-# floated on branch = "main" there — so the [patch] below (not a rev here)
-# is what actually pins the one shared instance both conduit and bedrock
-# resolve to.
-hashtrinity = { git = "https://gitlab.tas.twn.network/twn/ptyktos/hashtrinity.git", branch = "main", features = ["derive"] }
-# Only `bedrock::sangdb` (Lorelake/Note, the hcom event ledger's storage). The
-# "native" feature is the light path — sangdb doesn't need "serve" (pulls in
-# modelfold, 900+ files) or "textfold"; syndesi's own Cargo.toml documents
-# this exact split ("every other native-unconditional touchpoint has been
-# ported to a bedrock-local module... does not require serve").
-# rev is Ptyktos/bedrock's own main tip, NOT the old fold-monorepo hash —
-# bedrock was extracted to its own repo with a fresh commit history.
-# Artifact storage — kleis .kvlog AOF, byte-identical to sangdb spec.
-# Replaces the bedrock::sangdb Lorelake layer that artifact.rs/hcom.rs
-# previously depended on (bedrock API drift broke that).
-kleis = { path = "../kleis" }
-
-# Memoryfold — provides git_history::checkpoint for versioned artifact refs.
-# Every artifact commit creates a refs/memoryfold/checkpoints/<sha256> ref so
-# the artifact bytes are recoverable via plain git checkout.
-memoryfold = { path = "../memoryfold" }
+# hashtrinity's canonical home is Ptyktos/hashtrinity on GitHub (the old
+# gitlab.tas.twn.network URL is unreachable from CI and from the build box).
+# rev 2c36b99 is the exact rev kleis, memoryfold and transport pin, so exactly
+# one hashtrinity instance resolves across the graph.
+hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity", rev = "2c36b995c82c073c71df7c28b14c62665d62cbf0", features = ["derive"] }
+# Artifact / hcom storage — kleis .kvlog AOF, byte-identical to the sangdb spec.
+# rev a696e1d is kleis's own tip (the commit that moved its deps to GitHub) and
+# the rev memoryfold pins.
+kleis = { git = "https://github.com/Ptyktos/kleis", rev = "a696e1df11c1a600eb5c6d291a21ddfc0995585f" }
 
 # Caretaker-evidence — ED25519-signed audit trail for every artifact publish.
 # Records who/what/where — never the artifact body (the sha256 in
 # ArtifactPublishedEvent is the content-addressed handle, the actual
-# bytes live in the kleis::kvlog blob store).
-caretaker-evidence = { path = "../.agent-work/wt-caretaker-init/caretaker-evidence" }
+# bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
+# crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
+# is not used by this member, so it is never fetched).
+caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "e99755f858cd30e4fbb5bb3c1cc34969570910cd" }
+
+# ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
+# `tool_registry` uses to screen caller arguments before they egress to a
+# provider. Lives in the Ptyktos/aim workspace; rev is aim's tip (1ab27ad) at
+# the time of pinning, and the crate has no path or gitlab deps of its own.
+ptyktos-redact = { git = "https://github.com/Ptyktos/aim", rev = "1ab27ad9bfe8b25d95beec8a11da32813e6a709f" }
 
 # ed25519-compact — used by catalog_server.rs to construct the ED25519
 # signer from a user-provided 32-byte seed (CONDUIT_EVIDENCE_KEY_HEX).
@@ -80,13 +74,30 @@ a2a-protocol-types = "0.14"
 # taskbus-outbox — the pure, std-only core of an idempotent Operately
 # mirror (token-embedded, lookup-before-create, replay-safe outbox).
 # Lives in its own crate with its own [workspace] table (members = [])
-# so it can be tested without dragging conduit's drifted deps in.
-# The async adapter at src/task_bus_outbox.rs drives this core over
-# TaskProvider; both are listed under COULD NOT TEST in
-# taskbus-outbox/README.md because conduit itself does not build at
-# the moment (telos_client / memoryfold::git_history drift, see
-# ARCHITECTURE.md's "Open blocker" section).
+# so it can be tested on its own. The async adapter at
+# src/task_bus_outbox.rs drives this core over TaskProvider; conduit now
+# builds and tests on the box, so that adapter is covered by `cargo test`
+# here (taskbus-outbox/README.md's COULD NOT TEST list predates that).
 taskbus-outbox = { path = "./taskbus-outbox" }
+
+# telos-policy — the Cedar + GoRules ZEN + P&L engine behind
+# `conduit::telos_gate` (tools/call gating); `PolicyEngine::authorize` is async.
+# Ptyktos/telos@e2aed4b is the newest rev whose telos-policy resolves without
+# sibling or absolute path deps (from f449f9e on it declares
+# `apeiron = { path = "/home/ctown/orca/apeiron" }` and `../../hashtrinity`,
+# which cannot resolve from a git dependency). This is telos-policy directly,
+# not the telos-client facade: telos-client (and telos-receipt) depend on
+# memoryfold at gitlab.tas.twn.network, which neither [patch] nor cargo source
+# replacement can redirect without a vendored lockfile, and the gate never uses
+# the receipt persistence that dependency exists for.
+telos-policy = { git = "https://github.com/Ptyktos/telos", rev = "e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
+
+[features]
+default = []
+# Ptyktos PageIndex tree-reasoning MCP tool types (`conduit::tools::tree_search`).
+# Pure serde types: the module mentions memoryfold only in docs, so enabling this
+# adds no dependency.
+tree-search = []

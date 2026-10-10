@@ -2,18 +2,24 @@
 //! and the model. See ARCHITECTURE.md for the full scope; this crate
 //! currently implements the MCP client + upstream federation slice of it.
 
-// TEMPORARILY disabled for isolated codemode.rs verification — both pull in `bedrock`,
-// which is currently broken upstream (sangdb API drift, unrelated to codemode.rs). Restore
-// once that's fixed.
-pub mod artifact;
+pub mod a2a;
 pub mod agent_loop_dispatch;
 pub mod agent_skill;
+pub mod artifact;
 pub mod capability;
 pub mod client;
 pub mod codemode;
 pub mod federation;
-pub mod hooks;
-pub mod task_bus;
-pub mod tool_registry;
 pub mod hcom;
+pub mod hooks;
+pub mod privacy;
+pub mod task_bus;
 pub mod task_bus_outbox;
+pub mod telos_gate;
+pub mod tool_registry;
+
+// Ptyktos PageIndex adoption (Slice 5): the `ptyktos.tree_search` MCP tool's
+// input/output types. Behind `tree-search` (off by default) because only
+// tree-reasoning consumers need them; build/test it with `--features tree-search`.
+#[cfg(feature = "tree-search")]
+pub mod tools;

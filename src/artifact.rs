@@ -27,6 +27,28 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FILES: usize = 256;
 const UPLOAD_TTL: Duration = Duration::from_secs(15 * 60);
 
+/// Best-effort callback run after every artifact commit: `(store_root, label,
+/// asserted_ids)`. Intended to create a `refs/memoryfold/checkpoints/<sha256>`
+/// git ref so the committed bytes are recoverable with a plain git checkout.
+///
+/// This used to be a direct call to `memoryfold::git_history::checkpoint`. The
+/// only memoryfold revs that carry `git_history` have non-optional sibling
+/// path dependencies (`../aim-core`, `../modelfold`, `../guardfold`,
+/// `../sangdb`) that cannot resolve from a git dependency, so the direct call
+/// was what kept this module (and everything built on it) from compiling. The
+/// call was also already drifted: `checkpoint` now takes `(path, inventory_json,
+/// asserted)` and this site passed a non-JSON label as `inventory_json`.
+/// Injecting it keeps the checkpoint wiring available to a host that can
+/// depend on memoryfold, without making conduit depend on it.
+pub type CheckpointFn = fn(root: &Path, label: &str, asserted: &[String]) -> Result<(), String>;
+
+static CHECKPOINT_HOOK: OnceLock<CheckpointFn> = OnceLock::new();
+
+/// Install the checkpoint hook. Returns `false` if one is already installed.
+pub fn set_checkpoint_hook(hook: CheckpointFn) -> bool {
+    CHECKPOINT_HOOK.set(hook).is_ok()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Project {
     id: String,
@@ -845,17 +867,13 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
         artifact.updated_at = timestamp;
         artifact.versions.push(version.clone());
         put_json(&mut store.meta, &mut store.blobs, &artifact_ref(&artifact.id), &artifact)?;
-        // Memoryfold git_history checkpoint - creates refs/memoryfold/checkpoints/<sha256>
-        // so any agent can git-checkout the exact bytes of any historical artifact.
-        // Fails gracefully: a broken git_history (e.g. not in a git repo) just logs to stderr,
-        // never breaks the commit.
-        match memoryfold::git_history::checkpoint(
-            &store.root,
-            &format!("artifact/{}", artifact.id),
-            &[artifact.id.clone()],
-        ) {
-            Ok(_) => {}
-            Err(e) => eprintln!("artifact: memoryfold git_history checkpoint failed (non-fatal): {e}"),
+        // Optional git checkpoint (see `set_checkpoint_hook`). Fails gracefully:
+        // a failing hook (e.g. not in a git repo) just logs to stderr, never
+        // breaks the commit.
+        if let Some(hook) = CHECKPOINT_HOOK.get() {
+            if let Err(e) = hook(&store.root, &format!("artifact/{}", artifact.id), &[artifact.id.clone()]) {
+                eprintln!("artifact: checkpoint hook failed (non-fatal): {e}");
+            }
         }
         // Caretaker-evidence ED25519-signed audit event for every artifact publish.
         // Records who/what/where, never the body (sha256 is the content-addressed handle).
@@ -1272,15 +1290,11 @@ pub fn content_for(
             .iter()
             .find(|file| file.path == path)
             .ok_or_else(|| format!("unknown artifact file: {path}"))?;
-        // Look up the blob directly via the meta record - sha256 is the blob key.
-        let content_ref = &file.content_ref;
-        let sha256 = content_ref
-            .rsplit('/')
-            .next()
-            .ok_or("artifact content ref missing")?;
+        // `commit_upload` stores the bytes under `blob:<sha256>`; the
+        // `content_ref` carries the version/index locator, not the digest.
         let b64 = store
             .blobs
-            .get(&format!("blob:{}", sha256))
+            .get(&format!("blob:{}", file.sha256))
             .ok_or("artifact content missing")?;
         let bytes = base64_decode(b64).ok_or("artifact content decode failed")?;
         Ok((bytes, file.media_type.clone()))
@@ -1425,6 +1439,63 @@ mod tests {
             assert_eq!(read, bytes);
             assert_eq!(media, "text/html");
             assert!(artifact_list_json("{}").unwrap().contains(artifact_id));
+
+            match old_root {
+                Some(value) => std::env::set_var("SYNDESI_ARTIFACT_ROOT", value),
+                None => std::env::remove_var("SYNDESI_ARTIFACT_ROOT"),
+            }
+            match old_url {
+                Some(value) => std::env::set_var("SYNDESI_ARTIFACT_URL", value),
+                None => std::env::remove_var("SYNDESI_ARTIFACT_URL"),
+            }
+            let _ = fs::remove_dir_all(root);
+        });
+    }
+
+    static HOOK_CALLS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+
+    fn recording_hook(_root: &Path, label: &str, asserted: &[String]) -> Result<(), String> {
+        HOOK_CALLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((label.to_string(), asserted.to_vec()));
+        // A failing hook must never break the commit.
+        Err("recording hook always reports failure".to_string())
+    }
+
+    #[test]
+    fn commit_runs_the_checkpoint_hook_and_survives_its_failure() {
+        with_env_lock(|| {
+            let root = format!("/var/tmp/syndesi-artifact-hook-test-{}", millis());
+            let old_root = std::env::var_os("SYNDESI_ARTIFACT_ROOT");
+            let old_url = std::env::var_os("SYNDESI_ARTIFACT_URL");
+            std::env::set_var("SYNDESI_ARTIFACT_ROOT", &root);
+            std::env::set_var("SYNDESI_ARTIFACT_URL", "http://127.0.0.1:4999");
+            // The hook is process-global and set-once; another test in this
+            // binary may have installed it already, which is fine — only
+            // `recording_hook` writes HOOK_CALLS.
+            let _ = set_checkpoint_hook(recording_hook);
+            let bytes = b"<h1>hook</h1>";
+            let args = json!({"entryPath":"index.html","files":[{"path":"index.html","size":bytes.len(),"sha256":sha256_hex(bytes),"mediaType":"text/html"}]}).to_string();
+            let plan = create_upload_json(&args).unwrap();
+            let upload = serde_json::from_str::<Value>(&plan).unwrap()["uploadId"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            upload_bytes(&upload, 0, bytes).unwrap();
+            let published = commit_upload_json(&json!({"uploadId":upload,"idempotencyKey":"test-artifact-hook-1","target":{"kind":"new_artifact","name":"hooked"}}).to_string()).unwrap();
+            let value: Value = serde_json::from_str(&published).unwrap();
+            let artifact_id = value["artifactId"].as_str().unwrap().to_string();
+
+            let calls = HOOK_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(
+                calls
+                    .iter()
+                    .any(|(label, asserted)| label == &format!("artifact/{artifact_id}")
+                        && asserted == &[artifact_id.clone()]),
+                "hook not called for {artifact_id}: {calls:?}"
+            );
+            drop(calls);
 
             match old_root {
                 Some(value) => std::env::set_var("SYNDESI_ARTIFACT_ROOT", value),

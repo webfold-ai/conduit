@@ -5,7 +5,7 @@ use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use conduit::tool_registry::{HttpTool, RegistryError, ToolCallReceipt, ToolRegistry};
+use conduit::tool_registry::{HttpTool, PiiEgress, RegistryError, ToolCallReceipt, ToolRegistry};
 use futures_util::stream;
 use ring::{
     aead,
@@ -513,6 +513,12 @@ fn registry_status(err: RegistryError) -> (StatusCode, Json<Value>) {
         }
         RegistryError::MissingCredential(_) => {
             error(StatusCode::FAILED_DEPENDENCY, err.to_string())
+        }
+        // The call was refused before any provider request was made: the
+        // arguments carry PII the tool is not cleared to egress (or unscanned
+        // multipart bytes). That is a client-input problem, not a provider one.
+        RegistryError::SensitiveInput | RegistryError::UnscreenedMedia => {
+            error(StatusCode::BAD_REQUEST, err.to_string())
         }
         RegistryError::OAuth(_) => error(StatusCode::FAILED_DEPENDENCY, err.to_string()),
         RegistryError::ResponseTooLarge(_) => error(StatusCode::BAD_GATEWAY, err.to_string()),
@@ -1441,6 +1447,12 @@ async fn openapi_import(
                     .get("x-capability")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                // Fail closed: an imported tool is not cleared to send PII to
+                // its provider unless the spec says so via `x-pii-egress`.
+                pii_egress: match operation.get("x-pii-egress").and_then(Value::as_str) {
+                    Some("redact") => PiiEgress::Redact,
+                    _ => PiiEgress::Deny,
+                },
             });
         }
     }

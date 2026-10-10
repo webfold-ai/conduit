@@ -7,6 +7,24 @@ syndesi** — see the open blocker below. This document exists to pin down
 scope before any extraction starts, after several false starts in the same
 conversation that moved code before the shape was settled.
 
+## Build status of this crate
+
+`cargo check --all-targets` and `cargo test` are green on the build box with
+every dependency a rev-pinned GitHub git dep (no path deps, no gitlab). Known
+limits, all upstream of conduit:
+
+- `memoryfold::git_history` is not a dependency: every memoryfold rev that has
+  it declares sibling path deps (`../aim-core`, `../modelfold`, ...) that can't
+  resolve from a git dependency. `artifact` therefore exposes
+  `artifact::set_checkpoint_hook` instead of calling it; until a host installs
+  a hook, commits create no `refs/memoryfold/checkpoints/*` ref.
+- `telos_gate` depends on `telos-policy` (Ptyktos/telos@e2aed4b, the newest rev
+  without sibling/absolute path deps), not `telos-client`, whose `memoryfold`
+  dependency is on gitlab.tas.twn.network.
+- `conduit::tools` (the `ptyktos.tree_search` types) is behind the
+  `tree-search` feature; the default build does not compile it.
+- `Cargo.lock` is committed so transitive git deps don't float.
+
 ## Open blocker: syndesi's main is currently unbuildable
 
 `Ptyktos/syndesi`'s `origin/main` (as of `a614f2b`, the just-merged Telos
