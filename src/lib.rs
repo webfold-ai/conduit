@@ -8,10 +8,10 @@
 //
 // STILL GATED (removed from this file until restored):
 //   artifact      needs `memoryfold::git_history` + `caretaker-evidence`
-//   agent_skill   source not in git history of this repo
 //   (tool_registry + privacy restored below)
 pub mod a2a;
 pub mod agent_loop_dispatch;
+pub mod agent_skill;
 pub mod client;
 pub mod codemode;
 pub mod federation;
