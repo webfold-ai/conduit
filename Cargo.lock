@@ -306,6 +306,7 @@ dependencies = [
  "kleis",
  "operately-sdk",
  "oxc",
+ "ptyktos-redact",
  "regex",
  "reqwest",
  "ring",
@@ -1656,6 +1657,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ptyktos-redact"
+version = "0.1.0"
+source = "git+https://github.com/Ptyktos/aim?rev=1ab27ad9bfe8b25d95beec8a11da32813e6a709f#1ab27ad9bfe8b25d95beec8a11da32813e6a709f"
+dependencies = [
+ "base64 0.22.1",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1774,6 +1789,12 @@ dependencies = [
  "memchr",
  "regex-syntax",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "regex-syntax"
@@ -2100,6 +2121,17 @@ name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest",
+]
+
+[[package]]
+name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
