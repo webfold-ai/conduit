@@ -76,9 +76,9 @@ a2a-protocol-types = "0.14"
 # mirror (token-embedded, lookup-before-create, replay-safe outbox).
 # Lives in its own crate with its own [workspace] table (members = [])
 # so it can be tested on its own. The async adapter at
-# src/task_bus_outbox.rs drives this core over TaskProvider; conduit now
-# builds and tests on the box, so that adapter is covered by `cargo test`
-# here (taskbus-outbox/README.md's COULD NOT TEST list predates that).
+# src/task_bus_outbox.rs drives this core over TaskProvider from a durable
+# sangdb-log outbox; its fault-injection tests are in
+# src/task_bus_outbox/tests.rs.
 taskbus-outbox = { path = "./taskbus-outbox" }
 
 # taskq — the leased task queue (taskq-core fold + adapter over sangdb-log)

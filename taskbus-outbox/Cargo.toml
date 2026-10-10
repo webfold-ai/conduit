@@ -1,10 +1,9 @@
 [workspace]
 members = []
-# Intentionally EMPTY — this crate is detached from the parent conduit
-# workspace on purpose, so `cargo test` here does not pull in
-# telos_client, memoryfold::git_history, kleis, transport, or any of
-# the other siblings that are out of scope (and out of build) for
-# this delivery. See COULD_NOT_TEST in the README.
+# Intentionally EMPTY — this crate keeps its own workspace so `cargo test`
+# here builds the std-only core alone, without conduit's dependency graph.
+# conduit depends on it by path; the async adapter and its fault-injection
+# tests live in conduit (see README.md).
 
 [package]
 name        = "taskbus-outbox"
