@@ -389,9 +389,9 @@ fn naive_duplicates(s: &Schedule) -> u64 {
             if created[i] {
                 continue;
             }
-            match fake.create("project-1", &intent.title, None, "2026-10-15").now_or_never() {
-                Some(Ok(_)) => created[i] = true,
-                Some(Err(_)) | None => {} // error or crash: retry next pass
+            // Only an Ok response counts; an error or a crash is retried next pass.
+            if let Some(Ok(_)) = fake.create("project-1", &intent.title, None, "2026-10-15").now_or_never() {
+                created[i] = true;
             }
         }
     }
