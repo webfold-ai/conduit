@@ -70,14 +70,19 @@ fn check_replay_equivalence(seed: u64, steps: usize) -> Result<(), String> {
         let q = if on_a { &mut a } else { &mut b };
         match rng.below(9) {
             0 | 1 => {
-                let id = q.enqueue("k", &step.to_be_bytes()).map_err(|e| e.to_string())?;
+                let id = q
+                    .enqueue("k", &step.to_be_bytes())
+                    .map_err(|e| e.to_string())?;
                 if ids_seen.contains(&id) {
                     return Err(format!("Q7 violated: step {step} enqueue reused id {id}"));
                 }
                 ids_seen.push(id);
             }
             2 | 3 => {
-                if let Some(c) = q.claim(if on_a { "wa" } else { "wb" }, now).map_err(|e| e.to_string())? {
+                if let Some(c) = q
+                    .claim(if on_a { "wa" } else { "wb" }, now)
+                    .map_err(|e| e.to_string())?
+                {
                     held.push((c.task_id, c.fence, on_a));
                 }
             }
@@ -88,7 +93,8 @@ fn check_replay_equivalence(seed: u64, steps: usize) -> Result<(), String> {
             }
             5 => {
                 if let Some(&(id, fence, _)) = pick(&held, &mut rng) {
-                    q.heartbeat(id, fence, now + DEFAULT_LEASE_TICKS).map_err(|e| e.to_string())?;
+                    q.heartbeat(id, fence, now + DEFAULT_LEASE_TICKS)
+                        .map_err(|e| e.to_string())?;
                 }
             }
             6 => {
@@ -98,7 +104,8 @@ fn check_replay_equivalence(seed: u64, steps: usize) -> Result<(), String> {
             }
             7 => {
                 if let Some(&(id, fence, _)) = pick(&held, &mut rng) {
-                    q.fail(id, fence, now + rng.below(4)).map_err(|e| e.to_string())?;
+                    q.fail(id, fence, now + rng.below(4))
+                        .map_err(|e| e.to_string())?;
                 }
             }
             _ => {
@@ -161,10 +168,19 @@ fn claim_task_leases_the_named_task_only() {
     let mut q = TaskQueue::open(&root).unwrap();
     let first = q.enqueue("k", b"1").unwrap();
     let second = q.enqueue("k", b"2").unwrap();
-    let c = q.claim_task(second, "w", 1).unwrap().expect("second is pending");
+    let c = q
+        .claim_task(second, "w", 1)
+        .unwrap()
+        .expect("second is pending");
     assert_eq!(c.task_id, second);
-    assert!(q.claim_task(second, "w2", 2).unwrap().is_none(), "already leased");
-    assert_eq!(q.state().state_of(first).map(TaskState::kind), Some(taskq::TaskStateKind::Pending));
+    assert!(
+        q.claim_task(second, "w2", 2).unwrap().is_none(),
+        "already leased"
+    );
+    assert_eq!(
+        q.state().state_of(first).map(TaskState::kind),
+        Some(taskq::TaskStateKind::Pending)
+    );
     let reopened = TaskQueue::open(&root).unwrap();
     assert_eq!(snapshot(&q), snapshot(&reopened));
 }
@@ -181,15 +197,27 @@ fn fence_is_not_reissued_after_fail_or_release() {
     let first = q.claim("w1", 1).unwrap().unwrap();
     q.fail(id, first.fence, 0).unwrap();
     let second = q.claim("w2", 2).unwrap().unwrap();
-    assert_ne!(first.fence, second.fence, "fail must not let the fence be reissued");
+    assert_ne!(
+        first.fence, second.fence,
+        "fail must not let the fence be reissued"
+    );
     q.done(id, first.fence).unwrap(); // the failed holder's late done
-    assert!(matches!(q.state().state_of(id), Some(TaskState::Leased { .. })));
+    assert!(matches!(
+        q.state().state_of(id),
+        Some(TaskState::Leased { .. })
+    ));
 
     q.release(id, second.fence).unwrap();
     let third = q.claim("w3", 3).unwrap().unwrap();
-    assert!(third.fence > second.fence, "release must not let the fence be reissued");
+    assert!(
+        third.fence > second.fence,
+        "release must not let the fence be reissued"
+    );
     q.done(id, second.fence).unwrap(); // the releaser's late done
-    assert!(matches!(q.state().state_of(id), Some(TaskState::Leased { .. })));
+    assert!(matches!(
+        q.state().state_of(id),
+        Some(TaskState::Leased { .. })
+    ));
     q.done(id, third.fence).unwrap();
     assert_eq!(q.state().state_of(id), Some(&TaskState::Done));
 }

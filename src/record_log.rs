@@ -130,8 +130,15 @@ mod tests {
         let want: Vec<Vec<u8>> = vec![b"a1".to_vec(), b"b1".to_vec(), b"a2".to_vec()];
         assert_eq!(a.read_new().unwrap(), want);
         assert_eq!(b.read_new().unwrap(), want);
-        assert!(a.read_new().unwrap().is_empty(), "nothing is returned twice");
+        assert!(
+            a.read_new().unwrap().is_empty(),
+            "nothing is returned twice"
+        );
         let mut c = RecordLog::open(&p, FsyncPolicy::EveryRecord).unwrap();
-        assert_eq!(c.read_new().unwrap(), want, "a reopen replays the same order");
+        assert_eq!(
+            c.read_new().unwrap(),
+            want,
+            "a reopen replays the same order"
+        );
     }
 }

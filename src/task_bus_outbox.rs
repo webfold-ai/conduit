@@ -78,7 +78,11 @@ pub struct StatusLabels {
 
 impl Default for StatusLabels {
     fn default() -> Self {
-        Self { pending: "Pending".into(), in_progress: "In Progress".into(), done: "Done".into() }
+        Self {
+            pending: "Pending".into(),
+            in_progress: "In Progress".into(),
+            done: "Done".into(),
+        }
     }
 }
 
@@ -189,7 +193,11 @@ impl OutboxAdapter {
     ///
     /// # Errors
     /// The log could not be opened or read.
-    pub fn open_with_policy(path: &Path, config: OutboxConfig, policy: FsyncPolicy) -> io::Result<Self> {
+    pub fn open_with_policy(
+        path: &Path,
+        config: OutboxConfig,
+        policy: FsyncPolicy,
+    ) -> io::Result<Self> {
         let mut me = Self {
             log: RecordLog::open(path, policy)?,
             config,
@@ -278,7 +286,10 @@ impl OutboxAdapter {
     /// stops; everything appended so far stands). [`OutboxError::Provider`]
     /// only if `list()` fails — create / set-status failures are recorded
     /// as `Failed` and the pass continues.
-    pub async fn run_once<P: TaskProvider>(&mut self, provider: &P) -> Result<PassReport, OutboxError> {
+    pub async fn run_once<P: TaskProvider>(
+        &mut self,
+        provider: &P,
+    ) -> Result<PassReport, OutboxError> {
         self.refresh()?;
         let mut report = PassReport::default();
 
@@ -290,7 +301,12 @@ impl OutboxAdapter {
         // row to show up in a list. (Ticking on passes whose list failed let
         // the cooldown run out with the row still unseen: duplicates.)
         let view: OutboxView = outbox::fold(&self.events);
-        let cooling: Vec<u64> = view.cooldowns.iter().filter(|(_, r)| **r > 0).map(|(k, _)| *k).collect();
+        let cooling: Vec<u64> = view
+            .cooldowns
+            .iter()
+            .filter(|(_, r)| **r > 0)
+            .map(|(k, _)| *k)
+            .collect();
         for key in cooling {
             self.event(OutboxEvent::Ticked { key })?;
         }
@@ -310,7 +326,10 @@ impl OutboxAdapter {
         for (i, intent) in intents.iter().enumerate() {
             let key = intent.key;
             let shape = order.get(&key).and_then(|ix| view.per_key.get(*ix));
-            if matches!(shape, Some(ActionView::Created { .. } | ActionView::Done { .. })) {
+            if matches!(
+                shape,
+                Some(ActionView::Created { .. } | ActionView::Done { .. })
+            ) {
                 continue;
             }
             if let Some(row) = observed.iter().find(|o| o.key_seen_in_title == Some(key)) {
@@ -320,15 +339,25 @@ impl OutboxAdapter {
                     provider_id: row.provider_id.clone(),
                     status: row.status,
                 })?;
-                acked[i] = AckState::Created { key, provider_id: row.provider_id.clone(), status: row.status };
+                acked[i] = AckState::Created {
+                    key,
+                    provider_id: row.provider_id.clone(),
+                    status: row.status,
+                };
                 report.adopted += 1;
             } else if matches!(acked[i], AckState::InFlight { .. }) {
                 if view.in_flight.contains(&key) {
                     // CreateSent with nothing after it: a crash mid-create.
                     // The row may exist but not be listed yet: cool down.
                     let retry = self.config.retry_after_passes;
-                    self.event(OutboxEvent::Failed { key, retry_after_ticks: retry })?;
-                    acked[i] = AckState::Cooldown { key, remaining: retry };
+                    self.event(OutboxEvent::Failed {
+                        key,
+                        retry_after_ticks: retry,
+                    })?;
+                    acked[i] = AckState::Cooldown {
+                        key,
+                        remaining: retry,
+                    };
                     report.orphans_cooled += 1;
                 } else {
                     // A failed attempt whose cooldown has elapsed, and the
@@ -375,30 +404,47 @@ impl OutboxAdapter {
                         })?;
                     }
                 }
-                let created =
-                    provider.create(&self.config.project_id, &title, None, &self.config.due_date).await;
+                let created = provider
+                    .create(&self.config.project_id, &title, None, &self.config.due_date)
+                    .await;
                 match created {
                     Ok(row) => {
                         let status = self.config.labels.status(row.status_label.as_deref());
-                        self.event(OutboxEvent::CreateAcked { key, provider_id: row.id, status })?;
+                        self.event(OutboxEvent::CreateAcked {
+                            key,
+                            provider_id: row.id,
+                            status,
+                        })?;
                         report.created += 1;
                     }
                     Err(_) => {
                         // Unknown outcome: it may have been created anyway.
-                        self.event(OutboxEvent::Failed { key, retry_after_ticks: retry })?;
+                        self.event(OutboxEvent::Failed {
+                            key,
+                            retry_after_ticks: retry,
+                        })?;
                         report.create_failed += 1;
                     }
                 }
             }
-            Action::SetStatus { provider_id, status } => {
-                self.event(OutboxEvent::StatusSent { key: intent.key, status: *status })?;
+            Action::SetStatus {
+                provider_id,
+                status,
+            } => {
+                self.event(OutboxEvent::StatusSent {
+                    key: intent.key,
+                    status: *status,
+                })?;
                 let label = self.config.labels.label(*status).to_owned();
                 match provider.set_status(provider_id, &label).await {
                     Ok(_) => report.status_set += 1,
                     Err(_) => {
                         // Back off; the next pass compares the listed status
                         // with the intent again and re-sends if it still differs.
-                        self.event(OutboxEvent::Failed { key: intent.key, retry_after_ticks: retry })?;
+                        self.event(OutboxEvent::Failed {
+                            key: intent.key,
+                            retry_after_ticks: retry,
+                        })?;
                         report.status_failed += 1;
                     }
                 }
@@ -469,7 +515,11 @@ fn encode(rec: &Record) -> Vec<u8> {
         Record::Event(e) => match e {
             OutboxEvent::Enqueued { key } => key_only(&mut b, TAG_ENQUEUED, *key),
             OutboxEvent::CreateSent { key } => key_only(&mut b, TAG_CREATE_SENT, *key),
-            OutboxEvent::CreateAcked { key, provider_id, status } => {
+            OutboxEvent::CreateAcked {
+                key,
+                provider_id,
+                status,
+            } => {
                 key_only(&mut b, TAG_CREATE_ACKED, *key);
                 b.push(status_byte(*status));
                 put_str(&mut b, provider_id);
@@ -479,7 +529,10 @@ fn encode(rec: &Record) -> Vec<u8> {
                 b.push(status_byte(*status));
             }
             OutboxEvent::Acked { key } => key_only(&mut b, TAG_ACKED, *key),
-            OutboxEvent::Failed { key, retry_after_ticks } => {
+            OutboxEvent::Failed {
+                key,
+                retry_after_ticks,
+            } => {
                 key_only(&mut b, TAG_FAILED, *key);
                 b.extend_from_slice(&retry_after_ticks.to_be_bytes());
             }
@@ -496,17 +549,31 @@ fn decode(buf: &[u8]) -> Option<Record> {
     let rec = match tag {
         TAG_INTENT => {
             let status = byte_status(take_u8(&mut r)?)?;
-            Record::Intent(Intent { key, title: take_str(&mut r)?, status })
+            Record::Intent(Intent {
+                key,
+                title: take_str(&mut r)?,
+                status,
+            })
         }
         TAG_ENQUEUED => Record::Event(OutboxEvent::Enqueued { key }),
         TAG_CREATE_SENT => Record::Event(OutboxEvent::CreateSent { key }),
         TAG_CREATE_ACKED => {
             let status = byte_status(take_u8(&mut r)?)?;
-            Record::Event(OutboxEvent::CreateAcked { key, provider_id: take_str(&mut r)?, status })
+            Record::Event(OutboxEvent::CreateAcked {
+                key,
+                provider_id: take_str(&mut r)?,
+                status,
+            })
         }
-        TAG_STATUS_SENT => Record::Event(OutboxEvent::StatusSent { key, status: byte_status(take_u8(&mut r)?)? }),
+        TAG_STATUS_SENT => Record::Event(OutboxEvent::StatusSent {
+            key,
+            status: byte_status(take_u8(&mut r)?)?,
+        }),
         TAG_ACKED => Record::Event(OutboxEvent::Acked { key }),
-        TAG_FAILED => Record::Event(OutboxEvent::Failed { key, retry_after_ticks: take_u64(&mut r)? }),
+        TAG_FAILED => Record::Event(OutboxEvent::Failed {
+            key,
+            retry_after_ticks: take_u64(&mut r)?,
+        }),
         TAG_TICKED => Record::Event(OutboxEvent::Ticked { key }),
         _ => return None,
     };

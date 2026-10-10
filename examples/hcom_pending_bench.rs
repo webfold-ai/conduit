@@ -40,7 +40,11 @@ fn main() {
             let t0 = Instant::now();
             let mut ids = Vec::with_capacity(adds);
             for i in 0..adds {
-                ids.push(hcom_task_add("bench", "opencode", &format!("task {i} of run {run}")));
+                ids.push(hcom_task_add(
+                    "bench",
+                    "opencode",
+                    &format!("task {i} of run {run}"),
+                ));
             }
             for id in ids.iter().take(dones) {
                 hcom_task_done("bench", id);

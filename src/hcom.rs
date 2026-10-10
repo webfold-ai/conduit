@@ -55,8 +55,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use sangdb_log::FsyncPolicy;
-use taskq::{TaskQueue, TaskState};
 use taskbus_outbox::token::fnv1a_64;
+use taskq::{TaskQueue, TaskState};
 
 use crate::record_log::{put_str, take_str, take_u64, RecordLog};
 
@@ -162,8 +162,10 @@ impl Lake {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0);
-            let staging =
-                lake_dir.join(format!("{STORE_DIR}.importing-{}-{nanos}", std::process::id()));
+            let staging = lake_dir.join(format!(
+                "{STORE_DIR}.importing-{}-{nanos}",
+                std::process::id()
+            ));
             {
                 let mut lake = Self::open_store(&staging, FsyncPolicy::Manual)?;
                 let r = import_into(&mut lake, &legacy)?;
@@ -198,11 +200,27 @@ impl Lake {
 
     fn task(&self, task_id: u64) -> Option<HcomTask> {
         let p = decode_task_payload(self.queue.payload(task_id)?)?;
-        let id = if p.legacy_id.is_empty() { tq_id(task_id) } else { p.legacy_id };
-        Some(HcomTask { id, ts: p.ts, target: p.target, msg: p.msg })
+        let id = if p.legacy_id.is_empty() {
+            tq_id(task_id)
+        } else {
+            p.legacy_id
+        };
+        Some(HcomTask {
+            id,
+            ts: p.ts,
+            target: p.target,
+            msg: p.msg,
+        })
     }
 
-    fn enqueue(&mut self, agent: &str, target: &str, msg: &str, legacy_id: &str, ts: u64) -> io::Result<u64> {
+    fn enqueue(
+        &mut self,
+        agent: &str,
+        target: &str,
+        msg: &str,
+        legacy_id: &str,
+        ts: u64,
+    ) -> io::Result<u64> {
         let payload = encode_task_payload(&TaskPayload {
             ts,
             agent: agent.to_owned(),
@@ -215,8 +233,12 @@ impl Lake {
 
     /// Resolve an `HcomTask::id` to the taskq id.
     fn find(&self, id: &str) -> Option<u64> {
-        if let Some(n) = id.strip_prefix("tq-").and_then(|h| u64::from_str_radix(h, 16).ok()) {
-            if self.queue.state().state_of(n).is_some() && self.task(n).is_some_and(|t| t.id == id) {
+        if let Some(n) = id
+            .strip_prefix("tq-")
+            .and_then(|h| u64::from_str_radix(h, 16).ok())
+        {
+            if self.queue.state().state_of(n).is_some() && self.task(n).is_some_and(|t| t.id == id)
+            {
                 return Some(n);
             }
         }
@@ -235,7 +257,12 @@ impl Lake {
             .state()
             .tasks_ref()
             .iter()
-            .filter(|(_, e)| matches!(e.state, TaskState::Pending { .. } | TaskState::Leased { .. }))
+            .filter(|(_, e)| {
+                matches!(
+                    e.state,
+                    TaskState::Pending { .. } | TaskState::Leased { .. }
+                )
+            })
             .filter_map(|(n, _)| self.task(*n))
             .collect();
         out.sort_by(|a, b| a.ts.cmp(&b.ts).then_with(|| a.id.cmp(&b.id)));
@@ -339,7 +366,10 @@ fn lake_for(dir: PathBuf) -> io::Result<Arc<Mutex<Lake>>> {
     }
     let (lake, report) = Lake::open(&dir)?;
     if let Some(r) = report {
-        eprintln!("[hcom] imported legacy ledger {}: {r:?}", dir.join(LEGACY_KVLOG).display());
+        eprintln!(
+            "[hcom] imported legacy ledger {}: {r:?}",
+            dir.join(LEGACY_KVLOG).display()
+        );
     }
     let lake = Arc::new(Mutex::new(lake));
     lakes.insert(dir, lake.clone());
@@ -368,7 +398,11 @@ struct Bus {
 
 impl Bus {
     fn open(path: &Path, policy: FsyncPolicy) -> io::Result<Self> {
-        let mut bus = Self { log: RecordLog::open(path, policy)?, events: Vec::new(), seen: HashMap::new() };
+        let mut bus = Self {
+            log: RecordLog::open(path, policy)?,
+            events: Vec::new(),
+            seen: HashMap::new(),
+        };
         bus.refresh()?;
         Ok(bus)
     }
@@ -510,7 +544,12 @@ struct LegacyTask {
 
 fn parse_legacy_task(body: &str) -> LegacyTask {
     let fields = json::flat_object(body);
-    let get = |k: &str| fields.as_ref().and_then(|f| f.iter().find(|(n, _)| n == k)).map(|(_, v)| v);
+    let get = |k: &str| {
+        fields
+            .as_ref()
+            .and_then(|f| f.iter().find(|(n, _)| n == k))
+            .map(|(_, v)| v)
+    };
     let string = |k: &str| match get(k) {
         Some(json::Value::Str(s)) => Some(s.clone()),
         _ => None,
@@ -544,7 +583,11 @@ fn legacy_task_body(id: &str, ts: u64, target: &str, msg: &str) -> String {
 }
 
 fn legacy_result_body(id: &str, output: &str) -> String {
-    format!("{{\"id\":{},\"output\":{}}}", json::quote(id), json::quote(output))
+    format!(
+        "{{\"id\":{},\"output\":{}}}",
+        json::quote(id),
+        json::quote(output)
+    )
 }
 
 /// Just enough JSON for the legacy task body: read the top-level members of
@@ -585,7 +628,10 @@ mod json {
     /// Top-level members of a JSON object, or `None` if `s` is not exactly
     /// one well-formed JSON object.
     pub fn flat_object(s: &str) -> Option<Vec<(String, Value)>> {
-        let mut p = Parser { b: s.as_bytes(), i: 0 };
+        let mut p = Parser {
+            b: s.as_bytes(),
+            i: 0,
+        };
         p.ws();
         p.eat(b'{')?;
         let mut out = Vec::new();
@@ -692,7 +738,10 @@ mod json {
         }
         fn number(&mut self) -> Option<String> {
             let start = self.i;
-            while matches!(self.peek(), Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')) {
+            while matches!(
+                self.peek(),
+                Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+            ) {
                 self.i += 1;
             }
             let lit = std::str::from_utf8(&self.b[start..self.i]).ok()?;
@@ -859,7 +908,12 @@ pub fn append_hcom_event(session_id: &str, agent_id: &str, kind: &str, body: &st
 /// Opening or reading the lake failed.
 pub fn hcom_events_since(from: usize) -> io::Result<(Vec<HcomEvent>, usize)> {
     with_lake(|lake| {
-        let evs = lake.bus.events.get(from..).map(<[HcomEvent]>::to_vec).unwrap_or_default();
+        let evs = lake
+            .bus
+            .events
+            .get(from..)
+            .map(<[HcomEvent]>::to_vec)
+            .unwrap_or_default();
         Ok((evs, lake.bus.events.len()))
     })
 }
@@ -924,7 +978,9 @@ pub fn hcom_lease_heartbeat(lease: &HcomLease) -> io::Result<Option<HcomLease>> 
         }
         let deadline = now_secs().saturating_add(HCOM_LEASE_SECS);
         lake.queue.heartbeat(lease.task_id, lease.fence, deadline)?;
-        Ok(lake.lease_of(lease.task_id).filter(|l| l.fence == lease.fence))
+        Ok(lake
+            .lease_of(lease.task_id)
+            .filter(|l| l.fence == lease.fence))
     })
 }
 
@@ -955,7 +1011,10 @@ pub fn hcom_lease_done(lease: &HcomLease, output: Option<&str>) -> io::Result<bo
             return Ok(false);
         }
         lake.queue.done(lease.task_id, lease.fence)?;
-        let done = matches!(lake.queue.state().state_of(lease.task_id), Some(TaskState::Done));
+        let done = matches!(
+            lake.queue.state().state_of(lease.task_id),
+            Some(TaskState::Done)
+        );
         if done {
             lake.bus.append(&HcomEvent {
                 session_id: "fleet".into(),
@@ -1146,7 +1205,11 @@ mod tests {
         let _l = Ledger::new("bad");
         append_hcom_event("fleet", "test", "task", "this is not json at all");
         let pending = hcom_tasks_pending();
-        assert_eq!(pending.len(), 1, "malformed task must surface, not vanish: {pending:?}");
+        assert_eq!(
+            pending.len(),
+            1,
+            "malformed task must surface, not vanish: {pending:?}"
+        );
         assert!(
             pending[0].id.starts_with("unparseable-"),
             "missing id surfaces under a stub id so dedup is still possible: got `{}`",
@@ -1169,11 +1232,17 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, id);
         assert_eq!(pending[0].target, "opencode");
-        assert_eq!(pending[0].msg, msg, "escaped quote must survive the round trip intact");
+        assert_eq!(
+            pending[0].msg, msg,
+            "escaped quote must survive the round trip intact"
+        );
         // And the bus mirror carries a body that parses back to the same task.
         let body = replay_hcom_kind("fleet", "task").pop().unwrap();
         let t = parse_legacy_task(&body);
-        assert_eq!((t.id.as_str(), t.target.as_str(), t.msg.as_str()), (id.as_str(), "opencode", msg));
+        assert_eq!(
+            (t.id.as_str(), t.target.as_str(), t.msg.as_str()),
+            (id.as_str(), "opencode", msg)
+        );
     }
 
     #[test]
@@ -1181,11 +1250,16 @@ mod tests {
         let _l = Ledger::new("plain");
         append_hcom_event("workspace", "syndesi", "session-link", "hello");
         let events = replay_hcom();
-        assert!(events.iter().any(|(sid, kind, agent, body)| sid == "workspace"
-            && kind == "session-link"
-            && agent == "syndesi"
-            && body == "hello"));
-        assert_eq!(replay_hcom_kind("workspace", "session-link"), vec!["hello".to_string()]);
+        assert!(events
+            .iter()
+            .any(|(sid, kind, agent, body)| sid == "workspace"
+                && kind == "session-link"
+                && agent == "syndesi"
+                && body == "hello"));
+        assert_eq!(
+            replay_hcom_kind("workspace", "session-link"),
+            vec!["hello".to_string()]
+        );
     }
 
     // ── the legacy import, against a ledger the old code wrote ──
@@ -1228,7 +1302,10 @@ mod tests {
     fn lake_with_legacy_fixture(tag: &str) -> PathBuf {
         let dir = fresh_lake(tag);
         std::fs::copy(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hcom-legacy-v1/hcom.kvlog"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/hcom-legacy-v1/hcom.kvlog"
+            ),
             dir.join(LEGACY_KVLOG),
         )
         .unwrap();
@@ -1263,7 +1340,14 @@ mod tests {
         // Same events; the old replay was in key order, the new in file order.
         let mut new_events: Vec<HcomEvent> = lake.bus.events.clone();
         let mut old_events = old_events;
-        let key = |e: &HcomEvent| (e.session_id.clone(), e.kind.clone(), e.agent_id.clone(), e.body.clone());
+        let key = |e: &HcomEvent| {
+            (
+                e.session_id.clone(),
+                e.kind.clone(),
+                e.agent_id.clone(),
+                e.body.clone(),
+            )
+        };
         new_events.sort_by_key(key);
         old_events.sort_by_key(key);
         assert_eq!(new_events, old_events);
@@ -1315,7 +1399,9 @@ mod tests {
     #[test]
     fn ids_never_collide_and_done_finishes_exactly_one() {
         let _l = Ledger::new("ids");
-        let ids: Vec<String> = (0..200).map(|i| hcom_task_add("t", "k", &format!("m{i}"))).collect();
+        let ids: Vec<String> = (0..200)
+            .map(|i| hcom_task_add("t", "k", &format!("m{i}")))
+            .collect();
         let distinct: std::collections::HashSet<&String> = ids.iter().collect();
         assert_eq!(distinct.len(), ids.len());
         hcom_task_done("t", &ids[7]);
@@ -1333,7 +1419,9 @@ mod tests {
         let l = Ledger::new("cross");
         assert!(hcom_tasks_pending().is_empty()); // opens and caches the lake
         let mut other = Lake::open_store(&l.dir.join(STORE_DIR), FsyncPolicy::EveryRecord).unwrap();
-        other.enqueue("other-proc", "opencode", "from elsewhere", "", 1).unwrap();
+        other
+            .enqueue("other-proc", "opencode", "from elsewhere", "", 1)
+            .unwrap();
         other
             .ingest(
                 &HcomEvent {
@@ -1348,7 +1436,10 @@ mod tests {
         let pending = hcom_tasks_pending();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].msg, "from elsewhere");
-        assert_eq!(replay_hcom_kind("workspace", "session-link"), vec!["linked".to_string()]);
+        assert_eq!(
+            replay_hcom_kind("workspace", "session-link"),
+            vec!["linked".to_string()]
+        );
         // And this handle's next append lands after the other handle's records.
         let id = hcom_task_add("me", "k", "mine");
         assert_eq!(hcom_tasks_pending().len(), 2);
@@ -1363,8 +1454,15 @@ mod tests {
         let id = hcom_task_add("q", "opencode", "work");
         let lease = hcom_lease_claim("w1").unwrap().expect("one task");
         assert_eq!(lease.task.id, id);
-        assert!(hcom_lease_claim("w2").unwrap().is_none(), "a leased task is not claimable");
-        assert_eq!(hcom_tasks_pending().len(), 1, "a leased task is still unfinished");
+        assert!(
+            hcom_lease_claim("w2").unwrap().is_none(),
+            "a leased task is not claimable"
+        );
+        assert_eq!(
+            hcom_tasks_pending().len(),
+            1,
+            "a leased task is still unfinished"
+        );
 
         let lease = hcom_lease_heartbeat(&lease).unwrap().expect("still held");
         assert!(hcom_lease_done(&lease, Some("the output")).unwrap());
@@ -1373,7 +1471,10 @@ mod tests {
             replay_hcom_kind("fleet", "task-result"),
             vec![legacy_result_body(&id, "the output")]
         );
-        assert!(!hcom_lease_done(&lease, None).unwrap(), "done twice is refused");
+        assert!(
+            !hcom_lease_done(&lease, None).unwrap(),
+            "done twice is refused"
+        );
     }
 
     #[test]
@@ -1385,10 +1486,17 @@ mod tests {
         // Another process claims after the lease deadline (its clock is past
         // it): the task is re-leased with a new fence.
         let mut other = Lake::open_store(&l.dir.join(STORE_DIR), FsyncPolicy::EveryRecord).unwrap();
-        let theirs = other.queue.claim("fast", mine.deadline + 1).unwrap().expect("expired lease is claimable");
+        let theirs = other
+            .queue
+            .claim("fast", mine.deadline + 1)
+            .unwrap()
+            .expect("expired lease is claimable");
         assert!(theirs.fence > mine.fence);
 
-        assert!(!hcom_lease_done(&mine, Some("late")).unwrap(), "the stale holder must not complete it");
+        assert!(
+            !hcom_lease_done(&mine, Some("late")).unwrap(),
+            "the stale holder must not complete it"
+        );
         assert!(hcom_lease_heartbeat(&mine).unwrap().is_none());
         assert!(!hcom_lease_release(&mine).unwrap());
         assert!(replay_hcom_kind("fleet", "task-result").is_empty());
@@ -1401,23 +1509,40 @@ mod tests {
         hcom_task_add("q", "opencode", "work");
         let a = hcom_lease_claim("w").unwrap().unwrap();
         assert!(hcom_lease_release(&a).unwrap());
-        let b = hcom_lease_claim("w").unwrap().expect("released task is claimable");
+        let b = hcom_lease_claim("w")
+            .unwrap()
+            .expect("released task is claimable");
         assert!(b.fence > a.fence);
         assert!(hcom_lease_fail(&b, 3600).unwrap());
-        assert!(hcom_lease_claim("w").unwrap().is_none(), "in retry back-off");
+        assert!(
+            hcom_lease_claim("w").unwrap().is_none(),
+            "in retry back-off"
+        );
         assert_eq!(hcom_tasks_pending().len(), 1);
     }
 
     #[test]
     fn legacy_json_reader_matches_what_serde_json_accepted() {
-        let t = parse_legacy_task(r#" {"id":"a","ts":12,"target":"t","msg":"é🚀\"x","extra":{"n":[1,2,{"k":null}]}} "#);
-        assert_eq!((t.id.as_str(), t.ts, t.target.as_str(), t.msg.as_str()), ("a", 12, "t", "é🚀\"x"));
+        let t = parse_legacy_task(
+            r#" {"id":"a","ts":12,"target":"t","msg":"é🚀\"x","extra":{"n":[1,2,{"k":null}]}} "#,
+        );
+        assert_eq!(
+            (t.id.as_str(), t.ts, t.target.as_str(), t.msg.as_str()),
+            ("a", 12, "t", "é🚀\"x")
+        );
         // Non-integer ts and non-string fields read as the old code read them.
         let t = parse_legacy_task(r#"{"id":"b","ts":1.5,"target":7,"msg":null}"#);
-        assert_eq!((t.id.as_str(), t.ts, t.target.as_str(), t.msg.as_str()), ("b", 0, "", ""));
+        assert_eq!(
+            (t.id.as_str(), t.ts, t.target.as_str(), t.msg.as_str()),
+            ("b", 0, "", "")
+        );
         // Trailing garbage and a non-string id are not a task body.
-        assert!(parse_legacy_task(r#"{"id":"c"} x"#).id.starts_with("unparseable-"));
-        assert!(parse_legacy_task(r#"{"id":3}"#).id.starts_with("unparseable-"));
+        assert!(parse_legacy_task(r#"{"id":"c"} x"#)
+            .id
+            .starts_with("unparseable-"));
+        assert!(parse_legacy_task(r#"{"id":3}"#)
+            .id
+            .starts_with("unparseable-"));
         // quote() round-trips every control character through the reader.
         let nasty = "q\"b\\s\n\r\t\u{1}\u{1f}é";
         let back = parse_legacy_task(&legacy_task_body("i", 1, "t", nasty));

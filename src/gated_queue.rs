@@ -116,7 +116,12 @@ impl GatedQueue {
     ///
     /// # Errors
     /// Either log could not be opened or read.
-    pub fn open_with_policy(dir: &Path, name: &str, gate: ToolGate, policy: FsyncPolicy) -> io::Result<Self> {
+    pub fn open_with_policy(
+        dir: &Path,
+        name: &str,
+        gate: ToolGate,
+        policy: FsyncPolicy,
+    ) -> io::Result<Self> {
         let mut me = Self {
             queue: TaskQueue::open_with_policy(dir.join("queue"), policy)?,
             log: RecordLog::open(&dir.join("decisions.log"), policy)?,
@@ -150,10 +155,21 @@ impl GatedQueue {
     }
 
     /// Decide, record, and report whether to proceed.
-    async fn authorize(&mut self, caller: &VerifiedCaller, capability: &str, target: &str) -> io::Result<Result<(), String>> {
-        let side_effects = vec![format!("member:{}", caller.member_id), format!("target:{target}")];
+    async fn authorize(
+        &mut self,
+        caller: &VerifiedCaller,
+        capability: &str,
+        target: &str,
+    ) -> io::Result<Result<(), String>> {
+        let side_effects = vec![
+            format!("member:{}", caller.member_id),
+            format!("target:{target}"),
+        ];
         #[allow(unused_mut)]
-        let mut decision = self.gate.decide(&caller.tenant_id, QUEUE_PURPOSE, capability, side_effects).await;
+        let mut decision = self
+            .gate
+            .decide(&caller.tenant_id, QUEUE_PURPOSE, capability, side_effects)
+            .await;
         #[cfg(test)]
         if self.mutation == Mutation::GateSkipped {
             decision.allowed = true;
@@ -179,7 +195,11 @@ impl GatedQueue {
         if self.mutation == Mutation::DenyIgnored {
             return Ok(Ok(()));
         }
-        Ok(if event.allowed { Ok(()) } else { Err(event.reason) })
+        Ok(if event.allowed {
+            Ok(())
+        } else {
+            Err(event.reason)
+        })
     }
 
     /// Enqueue `payload` for `target` if the policy allows `caller` to.
@@ -222,7 +242,13 @@ const DECISION_V1: u8 = 1;
 
 fn encode(d: &DecisionEvent) -> Vec<u8> {
     let mut b = vec![DECISION_V1, u8::from(d.allowed)];
-    for s in [&d.capability, &d.tenant_id, &d.member_id, &d.target, &d.reason] {
+    for s in [
+        &d.capability,
+        &d.tenant_id,
+        &d.member_id,
+        &d.target,
+        &d.reason,
+    ] {
         put_str(&mut b, s);
     }
     b
@@ -281,7 +307,8 @@ mod tests {
     }
 
     fn gate() -> ToolGate {
-        ToolGate::from_sources(ToolGateConfig::default(), SYNTHETIC_CEDAR, UNLIMITED_JDM).expect("synthetic bundle parses")
+        ToolGate::from_sources(ToolGateConfig::default(), SYNTHETIC_CEDAR, UNLIMITED_JDM)
+            .expect("synthetic bundle parses")
     }
 
     fn root(tag: &str) -> PathBuf {
@@ -296,19 +323,29 @@ mod tests {
     }
 
     fn open(dir: &Path, mutation: Mutation) -> GatedQueue {
-        let mut q = GatedQueue::open_with_policy(dir, "fleet", gate(), FsyncPolicy::Manual).unwrap();
+        let mut q =
+            GatedQueue::open_with_policy(dir, "fleet", gate(), FsyncPolicy::Manual).unwrap();
         q.mutation = mutation;
         q
     }
 
     fn caller(tenant: &str, member: &str) -> VerifiedCaller {
-        VerifiedCaller { tenant_id: tenant.into(), member_id: member.into() }
+        VerifiedCaller {
+            tenant_id: tenant.into(),
+            member_id: member.into(),
+        }
     }
 
     type Snapshot = (BTreeMap<u64, (TaskState, u64)>, u64);
 
     fn snapshot(q: &GatedQueue) -> Snapshot {
-        let tasks = q.queue.state().tasks_ref().iter().map(|(id, e)| (*id, (e.state.clone(), e.fence))).collect();
+        let tasks = q
+            .queue
+            .state()
+            .tasks_ref()
+            .iter()
+            .map(|(id, e)| (*id, (e.state.clone(), e.fence)))
+            .collect();
         (tasks, q.queue.next_offset())
     }
 
@@ -328,7 +365,11 @@ mod tests {
     async fn check_gate(mutation: Mutation, seed: u64) -> Result<(), String> {
         let dir = root("chk");
         let mut q = open(&dir, mutation);
-        let callers = [caller("tenant-a", "alice"), caller("tenant-a", "observer"), caller("tenant-intruder", "mallory")];
+        let callers = [
+            caller("tenant-a", "alice"),
+            caller("tenant-a", "observer"),
+            caller("tenant-intruder", "mallory"),
+        ];
         let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
         for step in 0..40 {
             rng ^= rng << 13;
@@ -336,34 +377,68 @@ mod tests {
             rng ^= rng << 17;
             let c = &callers[(rng % 3) as usize];
             let enqueue = !(rng >> 8).is_multiple_of(3);
-            let target = if (rng >> 16).is_multiple_of(2) { "dev" } else { "prod" };
-            let (capability, target) = if enqueue { (CAP_ENQUEUE, target) } else { (CAP_CLAIM, "fleet") };
+            let target = if (rng >> 16).is_multiple_of(2) {
+                "dev"
+            } else {
+                "prod"
+            };
+            let (capability, target) = if enqueue {
+                (CAP_ENQUEUE, target)
+            } else {
+                (CAP_CLAIM, "fleet")
+            };
             let want = oracle_allows(c, capability, target);
             let before = snapshot(&q);
             let n_before = q.decisions().len();
             let claimable = q.queue.state().next_claimable(step).is_some();
 
             let allowed_result = if enqueue {
-                match q.enqueue(c, target, b"payload").await.map_err(|e| e.to_string())? {
+                match q
+                    .enqueue(c, target, b"payload")
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
                     Gated::Allowed(id) => Some(q.queue.state().state_of(id).is_some()),
                     Gated::Denied { reason } if reason == DENY_REASON => None,
-                    Gated::Denied { reason } => return Err(format!("Q1 violated: deny reason {reason:?}")),
+                    Gated::Denied { reason } => {
+                        return Err(format!("Q1 violated: deny reason {reason:?}"))
+                    }
                 }
             } else {
-                match q.claim(c, "worker", step).await.map_err(|e| e.to_string())? {
+                match q
+                    .claim(c, "worker", step)
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
                     Gated::Allowed(claim) => Some(claim.is_some() == claimable),
                     Gated::Denied { reason } if reason == DENY_REASON => None,
-                    Gated::Denied { reason } => return Err(format!("Q1 violated: deny reason {reason:?}")),
+                    Gated::Denied { reason } => {
+                        return Err(format!("Q1 violated: deny reason {reason:?}"))
+                    }
                 }
             };
             let ctx = format!("step {step}: {c:?} {capability} {target}");
             match (want, allowed_result) {
-                (false, Some(_)) => return Err(format!("Q1 violated at {ctx}: a denied request returned Allowed")),
-                (false, None) if snapshot(&q) != before => {
-                    return Err(format!("Q1 violated at {ctx}: a denied request changed task state"))
+                (false, Some(_)) => {
+                    return Err(format!(
+                        "Q1 violated at {ctx}: a denied request returned Allowed"
+                    ))
                 }
-                (true, None) => return Err(format!("Q3 violated at {ctx}: an allowed request was denied")),
-                (true, Some(false)) => return Err(format!("Q3 violated at {ctx}: the allowed request did not take effect")),
+                (false, None) if snapshot(&q) != before => {
+                    return Err(format!(
+                        "Q1 violated at {ctx}: a denied request changed task state"
+                    ))
+                }
+                (true, None) => {
+                    return Err(format!(
+                        "Q3 violated at {ctx}: an allowed request was denied"
+                    ))
+                }
+                (true, Some(false)) => {
+                    return Err(format!(
+                        "Q3 violated at {ctx}: the allowed request did not take effect"
+                    ))
+                }
                 _ => {}
             }
             let expected = DecisionEvent {
@@ -386,14 +461,18 @@ mod tests {
         drop(q);
         let q = open(&dir, mutation);
         if q.decisions() != decisions.as_slice() || snapshot(&q) != state {
-            return Err("Q4 violated: a reopen does not replay the same decisions and state".into());
+            return Err(
+                "Q4 violated: a reopen does not replay the same decisions and state".into(),
+            );
         }
         Ok(())
     }
 
     async fn check_seeds(mutation: Mutation) -> Result<(), String> {
         for seed in 0..25 {
-            check_gate(mutation, seed).await.map_err(|e| format!("seed {seed}: {e}"))?;
+            check_gate(mutation, seed)
+                .await
+                .map_err(|e| format!("seed {seed}: {e}"))?;
         }
         Ok(())
     }
@@ -426,7 +505,9 @@ mod tests {
         let dir = root("allow");
         let mut q = open(&dir, Mutation::None);
         let alice = caller("tenant-a", "alice");
-        let Gated::Allowed(id) = q.enqueue(&alice, "dev", b"x").await.unwrap() else { panic!("want allow") };
+        let Gated::Allowed(id) = q.enqueue(&alice, "dev", b"x").await.unwrap() else {
+            panic!("want allow")
+        };
         assert_eq!(q.queue().payload(id), Some(&b"x"[..]));
         assert_eq!(
             q.decisions(),
@@ -439,7 +520,9 @@ mod tests {
                 reason: ALLOW_REASON.into(),
             }]
         );
-        let Gated::Allowed(Some(c)) = q.claim(&alice, "w", 1).await.unwrap() else { panic!("want a claim") };
+        let Gated::Allowed(Some(c)) = q.claim(&alice, "w", 1).await.unwrap() else {
+            panic!("want a claim")
+        };
         assert_eq!(c.task_id, id);
     }
 
@@ -449,18 +532,43 @@ mod tests {
         let mut q = open(&dir, Mutation::None);
         let alice = caller("tenant-a", "alice");
         let observer = caller("tenant-a", "observer");
-        let Gated::Allowed(id) = q.enqueue(&alice, "dev", b"x").await.unwrap() else { panic!() };
+        let Gated::Allowed(id) = q.enqueue(&alice, "dev", b"x").await.unwrap() else {
+            panic!()
+        };
         let before = snapshot(&q);
 
-        assert_eq!(q.enqueue(&alice, "prod", b"y").await.unwrap(), Gated::Denied { reason: DENY_REASON.into() });
-        assert_eq!(q.claim(&observer, "w", 1).await.unwrap(), Gated::Denied { reason: DENY_REASON.into() });
+        assert_eq!(
+            q.enqueue(&alice, "prod", b"y").await.unwrap(),
+            Gated::Denied {
+                reason: DENY_REASON.into()
+            }
+        );
+        assert_eq!(
+            q.claim(&observer, "w", 1).await.unwrap(),
+            Gated::Denied {
+                reason: DENY_REASON.into()
+            }
+        );
         let intruder = caller("tenant-intruder", "mallory");
-        assert!(matches!(q.enqueue(&intruder, "dev", b"z").await.unwrap(), Gated::Denied { .. }));
+        assert!(matches!(
+            q.enqueue(&intruder, "dev", b"z").await.unwrap(),
+            Gated::Denied { .. }
+        ));
 
-        assert_eq!(snapshot(&q), before, "no task added, the pending task still unleased");
-        assert!(matches!(q.queue().state().state_of(id), Some(TaskState::Pending { .. })));
-        let denied: Vec<(bool, &str, &str)> =
-            q.decisions().iter().map(|d| (d.allowed, d.capability.as_str(), d.reason.as_str())).collect();
+        assert_eq!(
+            snapshot(&q),
+            before,
+            "no task added, the pending task still unleased"
+        );
+        assert!(matches!(
+            q.queue().state().state_of(id),
+            Some(TaskState::Pending { .. })
+        ));
+        let denied: Vec<(bool, &str, &str)> = q
+            .decisions()
+            .iter()
+            .map(|d| (d.allowed, d.capability.as_str(), d.reason.as_str()))
+            .collect();
         assert_eq!(
             denied,
             vec![
@@ -486,7 +594,11 @@ mod tests {
         assert_eq!(recorded.len(), 3);
         let q = open(&dir, Mutation::None);
         assert_eq!(q.decisions(), recorded.as_slice());
-        assert_eq!(q.queue().state().leased_ids().len(), 1, "the allowed claim survives the restart");
+        assert_eq!(
+            q.queue().state().leased_ids().len(),
+            1,
+            "the allowed claim survives the restart"
+        );
     }
 
     /// The pinned engine has no approval outcome: across every request
@@ -496,7 +608,9 @@ mod tests {
         let g = gate();
         for tenant in ["tenant-a", "tenant-intruder"] {
             for cap in [CAP_ENQUEUE, CAP_CLAIM] {
-                let d = g.decide(tenant, QUEUE_PURPOSE, cap, vec!["target:prod".into()]).await;
+                let d = g
+                    .decide(tenant, QUEUE_PURPOSE, cap, vec!["target:prod".into()])
+                    .await;
                 assert!(d.reason == ALLOW_REASON || d.reason == DENY_REASON, "{d:?}");
             }
         }
