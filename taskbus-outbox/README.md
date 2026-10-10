@@ -77,59 +77,28 @@ Both columns are over the same SYNTHETIC fault schedule corpus
 (`tests/baseline.rs::build_1000`, length ≤ 4). The naive path produces
 ~26.5% duplicate schedules; the outbox path produces zero.
 
-## COULD NOT TEST
+## The async adapter (in conduit)
 
-The async adapter that drives this core over the real
-`TaskProvider` trait (`conduit::task_bus::TaskProvider` /
-`OperatelyProvider`) lives in `conduit/src/task_bus_outbox.rs`. It is
-deliberately not built or tested here, for two named reasons:
+`conduit/src/task_bus_outbox.rs` drives this core over the real
+`TaskProvider` trait from a durable sangdb-log outbox, and is tested in
+conduit (`src/task_bus_outbox/tests.rs`) through the real adapter against a
+fault-injecting provider: timeout after a server-side create, HTTP 500,
+list() lag, list/set_status failures, and a crash between the provider's
+create and the adapter's ack (the adapter is dropped and reopened from its
+log).
 
-1. **The `conduit` crate does not build** — `telos_client` and
-   `memoryfold::git_history` are drifted upstream, so even an empty
-   `cargo check` on the parent workspace fails. See
-   [`ARCHITECTURE.md`](../../ARCHITECTURE.md) for the full note.
-2. **The core is the part that needs verification** — the
-   `task_bus.rs` runtime is thin glue (polling, list call, dispatch
-   actions). The interesting logic — token embedding, lookup-before-
-   create, replay, cooldowns — is all in the pure core and is fully
-   tested here. The async adapter is a straightforward driver that
-   maps `Action`s to `TaskProvider` calls.
-
-The adapter sketch:
-
-```rust
-// conduit/src/task_bus_outbox.rs (CANNOT BUILD; see above)
-async fn run_pass<P: TaskProvider>(
-    intents: &[Intent],
-    provider: &P,
-    project_id: &str,
-    log: &mut Vec<OutboxEvent>,
-) -> Result<(), TaskBusError> {
-    let view  = outbox::fold(log);
-    let keys  = intents.iter().map(|i| i.key).collect();
-    let acked = outbox::view_to_ack_state(&view, &outbox::insertion_order(log), &keys);
-    let raw   = provider.list(project_id).await?;
-    let observed: Vec<Observed> = raw.iter().map(|t| Observed {
-        provider_id: t.id.clone(),
-        key_seen_in_title: extract_token(&t.title).ok().map(|(k, _)| k),
-        status: parse_status(t.status_label.as_deref()),
-    }).collect();
-    let actions = reconcile(intents, &observed, &acked);
-    for (i, action) in actions.iter().enumerate() {
-        // dispatch: Action::Create -> CreateSent + provider.create + CreateAcked/Failed
-        //           Action::SetStatus -> StatusSent + provider.set_status
-        //           Action::AckLocal -> Acked
-        //           Action::Skip -> no-op
-    }
-    Ok(())
-}
-```
-
-The behaviour of the dispatch step is exercised end-to-end by the
-sync driver in `tests/common/mod.rs` (which uses the same `reconcile`
-and `fold` the async adapter will use). The only thing the async
-adapter adds over the sync driver is the `await` boundary and the
-choice of project id / due date — neither affects O1–O4.
+It is not just glue. This core keeps a key whose create failed `InFlight`
+forever (`Failed` leaves the shape `InFlight`, and `reconcile` skips
+`InFlight`), so a 500 is never retried, and a crash-orphaned `CreateSent`
+is never resolved. The adapter adds two rules before calling `reconcile`:
+adopt a listed row that carries the token (append `CreateAcked`), and treat
+a failed or orphaned create as an unknown outcome — cool down for
+`retry_after_passes` successful list calls, then hand it to `reconcile` as
+fresh (lookup-before-create). It also counts cooldown ticks only on passes
+whose `list()` succeeded. Exactly-once holds while a created row shows up
+in `list()` within `retry_after_passes - 1` list calls; the conduit tests
+locate that boundary (SYNTHETIC: lag 2 → 0 duplicates, lag 3 with
+`retry_after_passes = 3` → duplicates).
 
 ## Aeneas-extractability
 

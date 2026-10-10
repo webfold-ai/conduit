@@ -2,7 +2,8 @@
 //! torn-tail recovery, fsync policy), shared by every handle that opens the
 //! same file.
 //!
-//! What the hcom bus ([`crate::hcom`]) persists through. Callers own the
+//! What the hcom bus ([`crate::hcom`]) and the Operately outbox
+//! ([`crate::task_bus_outbox`]) persist through. Callers own the
 //! record encoding; this owns ordering and cross-handle visibility: [`RecordLog::read_new`]
 //! returns, in log order, every record appended since the previous call —
 //! by this handle or by any other handle (another process) on the same
@@ -92,6 +93,12 @@ pub(crate) fn take_u64(buf: &mut &[u8]) -> Option<u64> {
     let n = u64::from_be_bytes(buf.get(..8)?.try_into().ok()?);
     *buf = &buf[8..];
     Some(n)
+}
+
+pub(crate) fn take_u8(buf: &mut &[u8]) -> Option<u8> {
+    let (&b, rest) = buf.split_first()?;
+    *buf = rest;
+    Some(b)
 }
 
 #[cfg(test)]

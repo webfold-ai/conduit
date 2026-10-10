@@ -32,8 +32,8 @@
 //!
 //!   * No I/O, no async, no network. The async adapter that drives the
 //!     reconcile / outbox over a real `TaskProvider` lives in conduit's
-//!     own crate (`conduit/src/task_bus_outbox.rs`), and is listed under
-//!     **COULD NOT TEST** in this delivery (see the repo-wide README).
+//!     own crate (`conduit/src/task_bus_outbox.rs`) and is tested there
+//!     against a fault-injecting provider (see README.md).
 //!
 //! ## Aeneas-extractability contract
 //!
