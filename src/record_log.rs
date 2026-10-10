@@ -2,8 +2,9 @@
 //! torn-tail recovery, fsync policy), shared by every handle that opens the
 //! same file.
 //!
-//! What the hcom bus ([`crate::hcom`]) and the Operately outbox
-//! ([`crate::task_bus_outbox`]) persist through. Callers own the
+//! What the hcom bus ([`crate::hcom`]), the Operately outbox
+//! ([`crate::task_bus_outbox`]) and the queue gate's decision log
+//! ([`crate::gated_queue`]) persist through. Callers own the
 //! record encoding; this owns ordering and cross-handle visibility: [`RecordLog::read_new`]
 //! returns, in log order, every record appended since the previous call —
 //! by this handle or by any other handle (another process) on the same

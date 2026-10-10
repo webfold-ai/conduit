@@ -185,6 +185,24 @@ impl ToolGate {
         let dec = self.engine.authorize(&ctx, &proposal).await;
         Ok(map(&dec))
     }
+
+    /// The engine's raw decision for an arbitrary capability (not an MCP
+    /// tool): `capability` is the Cedar `resource.name`, `side_effects` its
+    /// `resource.side_effects` set, `purpose` the ZEN purpose. Used by
+    /// [`crate::gated_queue`], whose decision events record the engine's
+    /// reason on allow as well as on deny. Same two outcomes as
+    /// [`map_decision`]: `allowed` or not — no approval outcome exists.
+    pub async fn decide(
+        &self,
+        tenant_id: &str,
+        purpose: &str,
+        capability: &str,
+        side_effects: Vec<String>,
+    ) -> Decision {
+        let mut p = ActionProposal::zero_cost(purpose);
+        p.capability = Capability { name: capability.to_owned(), side_effects, max_unit_cost: Dec::ZERO };
+        self.engine.authorize(&AgentContext::no_budget(tenant_id), &p).await
+    }
 }
 
 fn proposal_for(config: &ToolGateConfig, tool_name: &str) -> ActionProposal {
