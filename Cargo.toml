@@ -87,12 +87,3 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io
 
 [features]
 default = []
-# catalog_server needs conduit::tool_registry and caretaker-evidence; both come
-# back in later commits of this PR, which flips this gate off (the bin gets
-# built unconditionally again) — until then it is not built by --all-targets.
-catalog-server = []
-
-[[bin]]
-name = "catalog_server"
-path = "src/bin/catalog_server.rs"
-required-features = ["catalog-server"]
