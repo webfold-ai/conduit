@@ -9,7 +9,7 @@ description = "Leased task queue adapter over sangdb-log. Replaces conduit::hcom
 
 [dependencies]
 taskq-core = { path = "../taskq-core" }
-sangdb-log = { git = "https://github.com/Ptyktos/sangdb", branch = "yokoszn/g3-sangdb-log", package = "sangdb-log" }
+sangdb-log = { git = "https://github.com/Ptyktos/sangdb", branch = "main", package = "sangdb-log" }
 
 [dev-dependencies]
 tempfile = "3"
