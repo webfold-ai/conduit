@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["taskq-core", "taskq"]
+
+# taskq — a leased task queue built on Ptyktos/sangdb's std-only durable log
+# (CRC32 frames, append -> Offset, read_from(Offset), tail(Offset), fsync
+# policy enum, CRC-protected checkpoint, compaction). Detached crate; the
+# parent workspace (`conduit`) does not import it. See taskq/README.md for
+# the retired-hcom migration plan.
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+rust-version = "1.75"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.bench]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

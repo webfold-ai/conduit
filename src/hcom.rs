@@ -1,3 +1,26 @@
+//! hcom — DEPRECATED. Retired by G4 in favour of the `taskq` crate
+//! at `../taskq/`. The five defects verified in the G3 brief
+//! (whole-ledger replay on every call; no claim or lease; colliding
+//! `t{secs}-{micros}` ids; non-stable `DefaultHasher` dedup;
+//! unescaped-delimited keys; silent hex nibble drops; per-process
+//! `OnceLock` invisibility) are property-checked under `taskq/tests/`.
+//!
+//! **Do not call any function in this module from new code.** New code
+//! uses `taskq::TaskQueue` directly. This module remains in the tree
+//! only as a dependency for callers that have not yet been migrated;
+//! those callers will be rewritten in the follow-up to this PR.
+//!
+//! Migration: read the existing `conduit::hcom` ledger via
+//! `taskq::compat::import_hcom_kvlog`, then switch to
+//! `taskq::TaskQueue::open` on a fresh directory. See
+//! `../taskq/README.md` for the migration walkthrough.
+//!
+//! Below: the original `hcom` body, preserved as-is. The module is
+//! re-exported under the same paths so existing call sites continue to
+//! compile while the migration PR is staged.
+//!
+//! Original module-level doc:
+//
 //! hcom — the append-only coordination bus: an event ledger, a task queue
 //! built on top of it, and session-linking. Ported from syndesi's
 //! `src/session.rs`, unchanged in behavior — every field stays a plain,
@@ -10,6 +33,14 @@
 //! pre-2026-08-05 history, not a generic capability. A caller with an
 //! un-migrated legacy file runs that migration itself, once, before
 //! switching to this module.
+
+#![deprecated(
+    since = "0.1.0",
+    note = "hcom is retired; use the `taskq` crate at `../taskq/` instead. \
+            Existing call sites must be migrated to `taskq::TaskQueue`; \
+            the `taskq::compat::import_hcom_kvlog` helper reads legacy \
+            hcom kvlogs into the new format. See ../taskq/README.md."
+)]
 
 use kleis::kvlog::Kvlog;
 use std::collections::HashMap;

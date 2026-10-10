@@ -1,0 +1,12 @@
+[package]
+name = "taskq-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Pure integer fold over queue events. Aeneas-extractable, std-only, no IO."
+
+[dependencies]
+
+[dev-dependencies]

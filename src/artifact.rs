@@ -899,6 +899,7 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
         Ok(result.to_string())
     })?;
     let event = format!("{{\"result\":{result}}}");
+    #[allow(deprecated)]
     crate::hcom::append_hcom_event("artifacts", &principal(), "artifact.published", &event);
     Ok(result)
 }
