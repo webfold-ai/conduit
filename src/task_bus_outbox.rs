@@ -151,7 +151,7 @@ pub struct PassReport {
     pub status_set: u64,
     pub status_failed: u64,
     pub acked: u64,
-    /// Create / set-status calls the provider rejected with 401 / 403. Those
+    /// Create / set-status calls the provider rejected with 401. Those
     /// failures are also counted in `create_failed` / `status_failed` (and
     /// recorded as `Failed`); this count lets a driver tell "the credential
     /// is bad" from "the provider is flaky" without parsing errors.

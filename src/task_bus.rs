@@ -48,11 +48,13 @@ impl TaskBusError {
         }
     }
 
-    /// The provider rejected the credential (401) or the credential lacks
-    /// permission (403). Retrying with the same token cannot succeed.
+    /// The provider rejected the credential (401).
+    /// Only 401 counts: a 403 (one task or project the token may not touch) is
+    /// an ordinary backoff-and-retry error, not a reason to halt all delivery.
+    /// Retrying a 401 with the same token cannot succeed.
     #[must_use]
     pub fn is_auth_rejection(&self) -> bool {
-        matches!(self.http_status(), Some(401 | 403))
+        self.http_status() == Some(401)
     }
 
     /// A fixed label for counts-only logging. Unlike `Display`, it can never

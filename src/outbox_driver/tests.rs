@@ -666,6 +666,30 @@ async fn s5_single_driver(m: DriverMutation) -> Vec<Violation> {
             b.shutdown().await;
         }
     }
+    // ...also through another spelling of the same log
+    let mut alias = env.cfg.clone();
+    let parent = alias.log_path.parent().unwrap().to_path_buf();
+    alias.log_path = parent
+        .join("..")
+        .join(parent.file_name().unwrap())
+        .join("outbox.log");
+    match spawn_operately_mutated(
+        &alias,
+        env.resolved_token(&env.token),
+        env.stats.clone(),
+        env.sink(),
+        m,
+    ) {
+        Err(StartError::Lease(LeaseError::Held)) => {}
+        Err(e) => out.push(v("P7", format!("S5: aliased driver failed otherwise: {e}"))),
+        Ok(b) => {
+            out.push(v(
+                "P7",
+                "S5: a driver started through another spelling of the log",
+            ));
+            b.shutdown().await;
+        }
+    }
     a.shutdown().await;
     match env.start(m) {
         Ok(c) => {
@@ -773,6 +797,39 @@ async fn mutant_that_loops_hot_on_401_is_rejected() {
     assert!(
         props(&vs).contains(&"P5"),
         "not rejected as P5: {:#?}",
+        summary(&vs)
+    );
+}
+
+#[tokio::test]
+async fn mutant_without_lookup_before_create_is_rejected() {
+    let vs = check_driver(DriverMutation::NoLookupBeforeCreate).await;
+    eprintln!("mutant NoLookupBeforeCreate rejected by {:?}", summary(&vs));
+    assert!(
+        props(&vs).contains(&"P6"),
+        "not rejected as P6: {:#?}",
+        summary(&vs)
+    );
+}
+
+#[tokio::test]
+async fn mutant_that_logs_the_provider_error_text_is_rejected() {
+    let vs = check_driver(DriverMutation::LogErrorDisplay).await;
+    eprintln!("mutant LogErrorDisplay rejected by {:?}", summary(&vs));
+    assert!(
+        props(&vs).contains(&"P8"),
+        "not rejected as P8: {:#?}",
+        summary(&vs)
+    );
+}
+
+#[tokio::test]
+async fn mutant_without_backoff_is_rejected() {
+    let vs = check_driver(DriverMutation::ConstantDelay).await;
+    eprintln!("mutant ConstantDelay rejected by {:?}", summary(&vs));
+    assert!(
+        props(&vs).contains(&"P4"),
+        "not rejected as P4: {:#?}",
         summary(&vs)
     );
 }
@@ -913,8 +970,34 @@ fn lease_refuses_a_second_holder_and_frees_on_drop() {
     assert!(DriverLease::acquire(&log).is_ok());
 }
 
+/// Every spelling of one log names one lock: `..` segments and a symlinked
+/// directory must not let a second driver in.
 #[test]
-fn only_401_and_403_are_auth_rejections() {
+fn lease_is_keyed_on_the_canonical_log_not_its_spelling() {
+    let dir = root("lease-alias");
+    let log = dir.join("data").join("outbox.log");
+    let a = DriverLease::acquire(&log).unwrap();
+
+    let dotdot = dir.join("data").join("..").join("data").join("outbox.log");
+    assert!(matches!(
+        DriverLease::acquire(&dotdot),
+        Err(LeaseError::Held)
+    ));
+
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(dir.join("data"), &link).unwrap();
+    assert!(matches!(
+        DriverLease::acquire(&link.join("outbox.log")),
+        Err(LeaseError::Held)
+    ));
+
+    // a relative spelling resolves against the cwd, which is the same dir
+    drop(a);
+    assert!(DriverLease::acquire(&link.join("outbox.log")).is_ok());
+}
+
+#[test]
+fn only_401_is_an_auth_rejection() {
     use crate::task_bus::TaskBusError;
     let api = |status| {
         TaskBusError::Operately(operately_sdk::Error::Api {
@@ -922,8 +1005,11 @@ fn only_401_and_403_are_auth_rejections() {
             body: MARK.into(),
         })
     };
-    assert!(api(401).is_auth_rejection() && api(403).is_auth_rejection());
-    assert!(!api(500).is_auth_rejection() && !api(404).is_auth_rejection());
+    assert!(api(401).is_auth_rejection());
+    // 403 (one task the token may not touch) is an ordinary backoff error
+    for other in [403, 404, 500, 503] {
+        assert!(!api(other).is_auth_rejection());
+    }
     assert!(!TaskBusError::Transport("x".into()).is_auth_rejection());
     assert!(!api(401).kind_label().contains(MARK));
 }

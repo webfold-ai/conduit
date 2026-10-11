@@ -2798,7 +2798,7 @@ fn start_outbox_driver(
     stats: &Arc<conduit::outbox_driver::DriverStats>,
 ) -> Option<conduit::outbox_driver::DriverHandle> {
     use conduit::outbox_driver::{
-        DriverConfig, DriverState, StartError, spawn_operately, stderr_sink,
+        DriverConfig, DriverState, spawn_operately, stderr_sink,
     };
     let cfg = match DriverConfig::from_env() {
         Ok(Some(cfg)) => cfg,
@@ -2822,13 +2822,9 @@ fn start_outbox_driver(
     };
     match spawn_operately(&cfg, token, stats.clone(), stderr_sink()) {
         Ok(handle) => Some(handle),
-        Err(StartError::Lease(e)) => {
-            // `spawn_operately` has set `Refused` for a held lease.
-            eprintln!("conduit-outbox: driver NOT started: {e}");
-            None
-        }
         Err(e) => {
-            stats.set_state(DriverState::Misconfigured);
+            // `spawn_operately` has already set the state (`refused` for a held
+            // lease, `misconfigured` / `log_failed` otherwise).
             eprintln!("conduit-outbox: driver NOT started: {e}");
             None
         }
@@ -3089,12 +3085,15 @@ async fn main() {
         .await
         .expect("bind Conduit catalog");
     eprintln!("Conduit catalog listening on {addr}");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("Conduit catalog server failed");
-    // Let an in-flight outbox pass finish (bounded by the shutdown grace)
-    // before the runtime tears down; never cancel one mid-flight.
+    // Same HTTP semantics as before (no connection drain: /mcp SSE streams are
+    // long-lived): on SIGINT/SIGTERM the server is dropped. The driver is then
+    // stopped between passes, so an in-flight outbox pass is not cut short.
+    tokio::select! {
+        r = axum::serve(listener, app) => r.expect("Conduit catalog server failed"),
+        () = shutdown_signal() => eprintln!("Conduit catalog shutting down"),
+    }
+    // Wait for an in-flight outbox pass (bounded by the shutdown grace) before
+    // the runtime tears down.
     if let Some(driver) = outbox_driver {
         let exit = driver.shutdown().await;
         eprintln!("conduit-outbox: driver exit={exit:?}");

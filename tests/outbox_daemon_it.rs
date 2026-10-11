@@ -285,8 +285,19 @@ async fn daemon_drives_the_outbox_refuses_a_second_driver_and_stops_cleanly() {
     assert!(b_ok, "second daemon exits 0 on SIGTERM");
     assert!(b_err.contains("driver NOT started"), "refusal is logged");
 
-    // SIGTERM A: clean stop
+    // SIGTERM A while a client holds a half-sent request open: the daemon must
+    // not wait for connections to drain (as before this change), and the driver
+    // still stops cleanly.
+    let mut held = std::net::TcpStream::connect(("127.0.0.1", a.port)).unwrap();
+    std::io::Write::write_all(&mut held, b"GET /health HTTP/1.1\r\nHost: x\r\n").unwrap();
+    let t0 = Instant::now();
     let (a_ok, a_err) = a.terminate();
+    let stop_took = t0.elapsed();
+    assert!(
+        stop_took < Duration::from_secs(5),
+        "SIGTERM took {stop_took:?} with a held connection"
+    );
+    drop(held);
     assert!(a_ok, "daemon exits 0 on SIGTERM");
     assert!(
         a_err.contains("driver exit=Stopped"),

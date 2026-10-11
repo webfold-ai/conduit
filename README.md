@@ -138,7 +138,7 @@ to the outbox log are then never delivered). It is configured by env:
 
 One driver per outbox log: the driver holds an advisory lock on
 `<log>.driver.lock`; a second daemon on the same log keeps serving and reports
-`refused`. A 401/403 from the provider stops the driver (`auth_failed`), it is
+`refused`. A 401 from the provider stops the driver (`auth_failed`), it is
 not retried. SIGINT/SIGTERM stops the driver between passes. Admin
 `/metrics` carries an `outbox_driver` object of counters and a state label;
 log lines carry counts only, never task content or the token.

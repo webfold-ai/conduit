@@ -25,7 +25,7 @@
 //! - **Backoff, no hot loop.** A pass that fails (provider error on `list`,
 //!   or creates / status moves that failed) stretches the next wait to
 //!   `base * 2^(consecutive_failures - 1)`, capped, and never below the
-//!   interval. A 401 / 403 is different: retrying with the same token cannot
+//!   interval. A 401 is different: retrying with the same token cannot
 //!   succeed, so the driver **stops** with [`DriverExit::AuthFailed`] and the
 //!   state gauge says so; it does not retry until the process is restarted.
 //! - **Counts only.** Log lines and [`StatsSnapshot`] carry counters, HTTP
@@ -216,12 +216,31 @@ pub struct DriverLease {
 }
 
 impl DriverLease {
-    /// `<log>.driver.lock`.
-    #[must_use]
-    pub fn lock_path(log: &Path) -> PathBuf {
-        let mut name = log.as_os_str().to_owned();
-        name.push(".driver.lock");
-        PathBuf::from(name)
+    /// `<log>.driver.lock`, next to the canonical location of the log, so
+    /// every spelling of the same log (relative, absolute, `..`, a symlinked
+    /// directory or file) names the same lock. Creates the log's directory.
+    ///
+    /// # Errors
+    /// The directory cannot be created or resolved, or `log` has no file name.
+    pub fn lock_path(log: &Path) -> io::Result<PathBuf> {
+        let dir = log
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let name = log.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "outbox log path has no file name",
+            )
+        })?;
+        let canonical = match log.canonicalize() {
+            Ok(p) => p,
+            Err(_) => dir.canonicalize()?.join(name),
+        };
+        let mut lock = canonical.into_os_string();
+        lock.push(".driver.lock");
+        Ok(PathBuf::from(lock))
     }
 
     /// Take the lease for the outbox log at `log`, without waiting.
@@ -230,10 +249,7 @@ impl DriverLease {
     /// [`LeaseError::Held`] if another driver (this process or another) has
     /// it; [`LeaseError::Io`] if the lock file cannot be opened.
     pub fn acquire(log: &Path) -> Result<Self, LeaseError> {
-        let path = Self::lock_path(log);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
+        let path = Self::lock_path(log)?;
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -405,7 +421,7 @@ pub enum DriverExit {
     Stopped,
     /// Stop was requested during a pass that outlived `shutdown_grace`.
     GraceExceeded,
-    /// 401 / 403 from the provider: stopped, not retried.
+    /// 401 from the provider: stopped, not retried.
     AuthFailed,
     /// The outbox log failed.
     LogFailed,
@@ -433,6 +449,12 @@ pub(crate) enum DriverMutation {
     AckBeforeProvider,
     /// Treat a 401 like a transient error and go again with no wait.
     HotLoopOn401,
+    /// The adapter decides creates without looking the token up first.
+    NoLookupBeforeCreate,
+    /// Log the provider error's `Display` (which carries the response body).
+    LogErrorDisplay,
+    /// Wait the plain interval after failures (no backoff).
+    ConstantDelay,
 }
 
 pub struct Driver<P> {
@@ -501,18 +523,28 @@ impl<P: TaskProvider> Driver<P> {
             match DriverLease::acquire(log_path) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    if matches!(e, LeaseError::Held) {
-                        stats.set_state(DriverState::Refused);
-                    }
+                    stats.set_state(match e {
+                        LeaseError::Held => DriverState::Refused,
+                        LeaseError::Io(_) => DriverState::Misconfigured,
+                    });
                     return Err(e.into());
                 }
             }
         };
         #[allow(unused_mut)]
-        let mut adapter = OutboxAdapter::open(log_path, outbox).map_err(StartError::Log)?;
+        let mut adapter = OutboxAdapter::open(log_path, outbox).map_err(|e| {
+            stats.set_state(DriverState::LogFailed);
+            StartError::Log(e)
+        })?;
         #[cfg(test)]
-        if mutation == DriverMutation::AckBeforeProvider {
-            adapter.set_mutation(crate::task_bus_outbox::Mutation::AckBeforeProviderCall);
+        match mutation {
+            DriverMutation::AckBeforeProvider => {
+                adapter.set_mutation(crate::task_bus_outbox::Mutation::AckBeforeProviderCall);
+            }
+            DriverMutation::NoLookupBeforeCreate => {
+                adapter.set_mutation(crate::task_bus_outbox::Mutation::NoLookupBeforeCreate);
+            }
+            _ => {}
         }
         Ok(Self {
             adapter,
@@ -614,7 +646,7 @@ impl<P: TaskProvider> Driver<P> {
                                 DriverState::AuthFailed,
                                 DriverExit::AuthFailed,
                                 &format!(
-                                    "STOPPED: provider rejected the credential on {} call(s) (401/403); fix the token and restart",
+                                    "STOPPED: provider rejected the credential on {} call(s) (401); fix the token and restart",
                                     report.auth_rejected
                                 ),
                             );
@@ -639,6 +671,10 @@ impl<P: TaskProvider> Driver<P> {
                         }
                         continue;
                     }
+                    #[cfg(test)]
+                    if self.mutation == DriverMutation::LogErrorDisplay {
+                        self.say(&format!("provider_error {e}"));
+                    }
                     self.say(&format!(
                         "provider_error kind={} status={}",
                         e.kind_label(),
@@ -661,7 +697,12 @@ impl<P: TaskProvider> Driver<P> {
             } else {
                 0
             };
-            let delay = backoff_delay(&t, failures);
+            #[allow(unused_mut)]
+            let mut delay = backoff_delay(&t, failures);
+            #[cfg(test)]
+            if self.mutation == DriverMutation::ConstantDelay {
+                delay = t.interval;
+            }
             self.stats
                 .consecutive_failures
                 .store(u64::from(failures), Ordering::Relaxed);
