@@ -59,6 +59,9 @@ struct AppState {
     failures: Arc<AtomicU64>,
     pending_oauth: Arc<tokio::sync::Mutex<BTreeMap<String, PendingOAuth>>>,
     mcp_sessions: Arc<RwLock<BTreeMap<String, McpSession>>>,
+    /// Counters of the Operately outbox driver (state `disabled` when the
+    /// driver is not configured). Counts only; see `conduit::outbox_driver`.
+    outbox: Arc<conduit::outbox_driver::DriverStats>,
 }
 
 #[derive(Clone)]
@@ -2406,8 +2409,10 @@ async fn metrics(
     }
     let tools = state.registry.read().await.definitions().len();
     let skills = state.skills.read().await.len();
+    let o = state.outbox.snapshot();
     Ok(Json(
-        json!({"service":"conduit-catalog","uptime_secs":state.started.elapsed().as_secs(),"calls_total":state.calls.load(Ordering::Relaxed),"failures_total":state.failures.load(Ordering::Relaxed),"tools":tools,"skills":skills,"credential_encryption":state.master_key.is_some()}),
+        json!({"service":"conduit-catalog","uptime_secs":state.started.elapsed().as_secs(),"calls_total":state.calls.load(Ordering::Relaxed),"failures_total":state.failures.load(Ordering::Relaxed),"tools":tools,"skills":skills,"credential_encryption":state.master_key.is_some(),
+            "outbox_driver":{"state":o.state.as_str(),"passes":o.passes,"pass_errors":o.pass_errors,"created":o.created,"create_failed":o.create_failed,"adopted":o.adopted,"orphans_cooled":o.orphans_cooled,"status_set":o.status_set,"status_failed":o.status_failed,"acked":o.acked,"auth_rejected":o.auth_rejected,"consecutive_failures":o.consecutive_failures,"next_wait_ms":o.next_wait_ms}}),
     ))
 }
 
@@ -2763,6 +2768,69 @@ fn decode_hex_vec(value: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
+/// Resolves on SIGINT or SIGTERM.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = term => {}
+    }
+}
+
+/// Start the Operately outbox driver if `CONDUIT_OUTBOX_PROVIDER_URL` is set.
+/// A refusal (another driver holds the log's lease), a missing token or a bad
+/// config leaves the catalog serving, with one count-free log line and the
+/// state in `/metrics`.
+fn start_outbox_driver(
+    stats: &Arc<conduit::outbox_driver::DriverStats>,
+) -> Option<conduit::outbox_driver::DriverHandle> {
+    use conduit::outbox_driver::{
+        DriverConfig, DriverState, spawn_operately, stderr_sink,
+    };
+    let cfg = match DriverConfig::from_env() {
+        Ok(Some(cfg)) => cfg,
+        Ok(None) => {
+            stats.set_state(DriverState::Disabled);
+            return None;
+        }
+        Err(e) => {
+            stats.set_state(DriverState::Misconfigured);
+            eprintln!("conduit-outbox: driver NOT started: {e}");
+            return None;
+        }
+    };
+    let token = match cfg.resolve_token(&|k| std::env::var(k).ok()) {
+        Ok(t) => t,
+        Err(e) => {
+            stats.set_state(DriverState::Misconfigured);
+            eprintln!("conduit-outbox: driver NOT started: {e}");
+            return None;
+        }
+    };
+    match spawn_operately(&cfg, token, stats.clone(), stderr_sink()) {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            // `spawn_operately` has already set the state (`refused` for a held
+            // lease, `misconfigured` / `log_failed` otherwise).
+            eprintln!("conduit-outbox: driver NOT started: {e}");
+            None
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let service_token =
@@ -2934,7 +3002,9 @@ async fn main() {
         failures: Arc::new(AtomicU64::new(0)),
         pending_oauth: Arc::new(tokio::sync::Mutex::new(pending_oauth)),
         mcp_sessions: Arc::new(RwLock::new(BTreeMap::new())),
+        outbox: Arc::new(conduit::outbox_driver::DriverStats::default()),
     };
+    let outbox_driver = start_outbox_driver(&state.outbox);
     if let Ok(dialkey) = std::env::var("CONDUIT_DIALKEY") {
         tokio::spawn(publish_dialkey(
             std::env::var("CONDUIT_BIND").unwrap_or_else(|_| "127.0.0.1:8181".into()),
@@ -3015,9 +3085,19 @@ async fn main() {
         .await
         .expect("bind Conduit catalog");
     eprintln!("Conduit catalog listening on {addr}");
-    axum::serve(listener, app)
-        .await
-        .expect("Conduit catalog server failed");
+    // Same HTTP semantics as before (no connection drain: /mcp SSE streams are
+    // long-lived): on SIGINT/SIGTERM the server is dropped. The driver is then
+    // stopped between passes, so an in-flight outbox pass is not cut short.
+    tokio::select! {
+        r = axum::serve(listener, app) => r.expect("Conduit catalog server failed"),
+        () = shutdown_signal() => eprintln!("Conduit catalog shutting down"),
+    }
+    // Wait for an in-flight outbox pass (bounded by the shutdown grace) before
+    // the runtime tears down.
+    if let Some(driver) = outbox_driver {
+        let exit = driver.shutdown().await;
+        eprintln!("conduit-outbox: driver exit={exit:?}");
+    }
 
 
 // ============================================================================

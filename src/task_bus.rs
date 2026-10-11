@@ -38,6 +38,40 @@ pub enum TaskBusError {
     Transport(String),
 }
 
+impl TaskBusError {
+    /// The HTTP status of an API-level failure, if this is one.
+    #[must_use]
+    pub fn http_status(&self) -> Option<u16> {
+        match self {
+            Self::Operately(operately_sdk::Error::Api { status, .. }) => Some(*status),
+            _ => None,
+        }
+    }
+
+    /// The provider rejected the credential (401).
+    /// Only 401 counts: a 403 (one task or project the token may not touch) is
+    /// an ordinary backoff-and-retry error, not a reason to halt all delivery.
+    /// Retrying a 401 with the same token cannot succeed.
+    #[must_use]
+    pub fn is_auth_rejection(&self) -> bool {
+        self.http_status() == Some(401)
+    }
+
+    /// A fixed label for counts-only logging. Unlike `Display`, it can never
+    /// carry the provider's response body (which may echo task content).
+    #[must_use]
+    pub fn kind_label(&self) -> &'static str {
+        match self {
+            Self::Operately(operately_sdk::Error::Api { .. }) => "http",
+            Self::Operately(operately_sdk::Error::Transport(_)) | Self::Transport(_) => "transport",
+            Self::Operately(operately_sdk::Error::Decode(_)) => "decode",
+            Self::NoMatchingStatus { .. } => "no_matching_status",
+            Self::EmptyResponse => "empty_response",
+            Self::InvalidDate(_) => "invalid_date",
+        }
+    }
+}
+
 /// A tracker that can create, list, and move tasks. Operately is the only
 /// real implementation ([`OperatelyProvider`]). A Linear or Jira provider
 /// means implementing this trait against their own API from scratch — there

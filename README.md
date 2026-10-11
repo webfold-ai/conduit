@@ -118,6 +118,31 @@ To surface Conduit in Ptyktos OpsFold, set `PTYKTOS_API_URL` and
 `PTYKTOS_OPS_TOKEN` in Conduit, and the same `PTYKTOS_OPS_TOKEN` in the API.
 The API heartbeat receiver enforces the token whenever it is configured.
 
+### Operately outbox driver
+
+`conduit::task_bus_outbox::OutboxAdapter::run_once` is only a pass; the
+catalog daemon runs it in the background through `conduit::outbox_driver`.
+The driver is off unless `CONDUIT_OUTBOX_PROVIDER_URL` is set (intents enqueued
+to the outbox log are then never delivered). It is configured by env:
+
+| variable | meaning | default |
+|---|---|---|
+| `CONDUIT_OUTBOX_PROVIDER_URL` | Operately base URL; enables the driver | off |
+| `CONDUIT_OUTBOX_TOKEN_ENV` | the **name** of the env var holding the API token (the token itself is never configured here) | `OPERATELY_API_KEY` |
+| `CONDUIT_OUTBOX_PROJECT_ID` | Operately project to mirror into | required |
+| `CONDUIT_OUTBOX_LOG` | outbox log path | `./data/outbox.log` |
+| `CONDUIT_OUTBOX_DUE_DAYS` | due date sent on create = today + N days | 30 |
+| `CONDUIT_OUTBOX_INTERVAL_MS` | wait between healthy passes | 30000 |
+| `CONDUIT_OUTBOX_BACKOFF_BASE_MS` / `_CAP_MS` | provider-error backoff, doubling from base to cap | 1000 / 300000 |
+| `CONDUIT_OUTBOX_SHUTDOWN_GRACE_MS` | how long shutdown waits for a pass in flight | 10000 |
+
+One driver per outbox log: the driver holds an advisory lock on
+`<log>.driver.lock`; a second daemon on the same log keeps serving and reports
+`refused`. A 401 from the provider stops the driver (`auth_failed`), it is
+not retried. SIGINT/SIGTERM stops the driver between passes. Admin
+`/metrics` carries an `outbox_driver` object of counters and a state label;
+log lines carry counts only, never task content or the token.
+
 The hosted service persists tool/skill definitions and encrypts managed
 credentials at rest. The Ptyktos API verifies caller identity, chooses the tenant from verified API-key
 metadata, enforces plan gates, and bills calls. Keep the service private: its
