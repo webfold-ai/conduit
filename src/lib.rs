@@ -13,6 +13,7 @@ pub mod federation;
 pub mod gated_queue;
 pub mod hcom;
 pub mod hooks;
+pub mod outbox_driver;
 pub mod privacy;
 mod record_log;
 pub mod task_bus;

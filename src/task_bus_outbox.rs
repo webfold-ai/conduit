@@ -44,7 +44,8 @@
 //!
 //! One driver per outbox log: two processes running `run_once` on the same
 //! log concurrently can both create. `enqueue` from any number of handles
-//! is fine.
+//! is fine. [`crate::outbox_driver`] is the daemon-side driver and enforces
+//! this with an advisory lock on a sidecar file.
 //!
 //! ## Status after settlement
 //!
@@ -150,6 +151,11 @@ pub struct PassReport {
     pub status_set: u64,
     pub status_failed: u64,
     pub acked: u64,
+    /// Create / set-status calls the provider rejected with 401 / 403. Those
+    /// failures are also counted in `create_failed` / `status_failed` (and
+    /// recorded as `Failed`); this count lets a driver tell "the credential
+    /// is bad" from "the provider is flaky" without parsing errors.
+    pub auth_rejected: u64,
 }
 
 /// A defect a test build can switch on in the real adapter, so the property
@@ -417,13 +423,14 @@ impl OutboxAdapter {
                         })?;
                         report.created += 1;
                     }
-                    Err(_) => {
+                    Err(e) => {
                         // Unknown outcome: it may have been created anyway.
                         self.event(OutboxEvent::Failed {
                             key,
                             retry_after_ticks: retry,
                         })?;
                         report.create_failed += 1;
+                        report.auth_rejected += u64::from(e.is_auth_rejection());
                     }
                 }
             }
@@ -438,7 +445,7 @@ impl OutboxAdapter {
                 let label = self.config.labels.label(*status).to_owned();
                 match provider.set_status(provider_id, &label).await {
                     Ok(_) => report.status_set += 1,
-                    Err(_) => {
+                    Err(e) => {
                         // Back off; the next pass compares the listed status
                         // with the intent again and re-sends if it still differs.
                         self.event(OutboxEvent::Failed {
@@ -446,6 +453,7 @@ impl OutboxAdapter {
                             retry_after_ticks: retry,
                         })?;
                         report.status_failed += 1;
+                        report.auth_rejected += u64::from(e.is_auth_rejection());
                     }
                 }
             }
@@ -456,6 +464,14 @@ impl OutboxAdapter {
             Action::Skip { .. } => {}
         }
         Ok(())
+    }
+
+    /// Switch on a test-build defect (see [`Mutation`]); used by the driver's
+    /// checker to run the real driver over the real adapter with one point
+    /// changed.
+    #[cfg(test)]
+    pub(crate) fn set_mutation(&mut self, mutation: Mutation) {
+        self.mutation = mutation;
     }
 
     /// fsync the log (meaningful under a non-`EveryRecord` policy).
