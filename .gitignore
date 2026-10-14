@@ -1,2 +1,11 @@
 /target
 Cargo.lock
+
+# Agent scratch - never commit
+.harness/
+.box/
+.cache/
+__pycache__/
+*.pyc
+*.log
+
