@@ -256,6 +256,7 @@ enum DecodeError {
     Truncated,
     Trailing,
     InvalidUtf8,
+    #[allow(dead_code)] // the tag is carried for Debug output only
     UnknownTag(u8),
 }
 

@@ -48,7 +48,7 @@ kleis = { git = "https://github.com/Ptyktos/sangdb", rev = "8c7e3f34fe7076f5a84d
 # bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
 # crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
 # is not used by this member, so it is never fetched).
-caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "b8cda7e4590c8aa6576d834c6363a6266ae5b9d8" }
+caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "4ed8571e90024bf951dd8634363d25fe229a0b86" }
 
 # ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
 # `tool_registry` uses to screen caller arguments before they egress to a
