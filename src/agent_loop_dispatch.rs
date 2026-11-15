@@ -2,7 +2,7 @@
 //! `agent_loop::dispatch::McpDispatch` (TIM-SPEC.md T10), wired to this
 //! crate's own `federation::{Upstream, CatalogEntry, call_federated}`.
 //!
-//! `agent-loop`'s own `dispatch.rs` module doc names this exact shape as the
+//! intent's vendored `agent_loop::dispatch` module (the retired agent-loop repo's core) names this exact shape as the
 //! natural first implementation: "a thin wrapper over
 //! `conduit::federation::{build_catalog, spawn_upstreams, call_federated}`".
 //! This module adds no new federation mechanics — it borrows a caller's
