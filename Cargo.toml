@@ -48,7 +48,7 @@ kleis = { git = "https://github.com/Ptyktos/sangdb", rev = "8c7e3f34fe7076f5a84d
 # bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
 # crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
 # is not used by this member, so it is never fetched).
-caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "4ed8571e90024bf951dd8634363d25fe229a0b86" }
+caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "04b9da5abbedf50635c9ba5d2822fb62f9367a92" }
 
 # ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
 # `tool_registry` uses to screen caller arguments before they egress to a
@@ -105,7 +105,7 @@ sangdb-log = { git = "https://github.com/Ptyktos/sangdb", rev = "8db87b51fd728cc
 # memoryfold at gitlab.tas.twn.network, which neither [patch] nor cargo source
 # replacement can redirect without a vendored lockfile, and the gate never uses
 # the receipt persistence that dependency exists for.
-telos-policy = { git = "https://github.com/Ptyktos/telos", rev = "e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d" }
+telos-policy = { git = "https://github.com/webfold-ai/telos", rev = "c9c2c0f9a89ec5434ff57b1e0c90f6fa6f099e07" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
