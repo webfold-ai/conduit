@@ -305,8 +305,7 @@ impl SinkWriter {
                     *file = Some(new);
                 }
                 let w = file.as_mut().expect("just opened");
-                let line = serde_json::to_string(record)
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                let line = serde_json::to_string(record).map_err(io::Error::other)?;
                 let line_with_nl = format!("{}\n", line);
                 w.write_all(line_with_nl.as_bytes())?;
                 w.flush()?;
@@ -317,7 +316,7 @@ impl SinkWriter {
     }
 }
 
-fn ensure_parent(path: &PathBuf) -> io::Result<()> {
+fn ensure_parent(path: &std::path::Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;

@@ -160,7 +160,7 @@ fn looks_like_credit_card(s: &str) -> bool {
             return false;
         }
     }
-    digits >= 13 && digits <= 19 && !last_was_sep
+    (13..=19).contains(&digits) && !last_was_sep
 }
 
 /// The hook. Holds no state — `redact_in_place` is a pure walk.

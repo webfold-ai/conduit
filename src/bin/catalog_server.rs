@@ -557,16 +557,16 @@ async fn catalog(
     let tools: Vec<_> = tools
         .into_iter()
         .filter(|tool| {
-            q.provider.as_deref().map_or(true, |provider| {
-                tool.provider.eq_ignore_ascii_case(provider)
-            })
+            q.provider
+                .as_deref()
+                .is_none_or(|provider| tool.provider.eq_ignore_ascii_case(provider))
         })
         .filter(|tool| {
-            policy.as_ref().map_or(true, |p| {
+            policy.as_ref().is_none_or(|p| {
                 matches!(p.role.as_str(), "owner" | "admin")
                     || p.tool_ids
                         .as_ref()
-                        .map_or(true, |ids| ids.iter().any(|id| id == &tool.id))
+                        .is_none_or(|ids| ids.iter().any(|id| id == &tool.id))
             })
         })
         .collect();
@@ -587,11 +587,11 @@ async fn providers(
     let registry = state.registry.read().await;
     let mut grouped: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
     for tool in registry.list_for(tenant).into_iter().filter(|tool| {
-        policy.as_ref().map_or(true, |p| {
+        policy.as_ref().is_none_or(|p| {
             matches!(p.role.as_str(), "owner" | "admin")
                 || p.tool_ids
                     .as_ref()
-                    .map_or(true, |ids| ids.iter().any(|id| id == &tool.id))
+                    .is_none_or(|ids| ids.iter().any(|id| id == &tool.id))
         })
     }) {
         let (count, categories) = grouped.entry(tool.provider.clone()).or_default();
@@ -764,7 +764,7 @@ async fn mcp(
                 .and_then(|v| v.to_str().ok());
             let policy = member_policy(&headers, &state, false, None).await?;
             let registry = state.registry.read().await;
-            let mut tools: Vec<Value> = registry.list_for(tenant).into_iter().filter(|tool| policy.as_ref().map_or(true, |p| matches!(p.role.as_str(), "owner" | "admin") || p.tool_ids.as_ref().map_or(true, |ids| ids.iter().any(|v| v == &tool.id))))
+            let mut tools: Vec<Value> = registry.list_for(tenant).into_iter().filter(|tool| policy.as_ref().is_none_or(|p| matches!(p.role.as_str(), "owner" | "admin") || p.tool_ids.as_ref().is_none_or(|ids| ids.iter().any(|v| v == &tool.id))))
                 .map(|tool| json!({"name":tool.id,"title":tool.name,"description":tool.description,"inputSchema":if tool.input_schema.is_object() { tool.input_schema.clone() } else { json!({"type":"object","properties":{"query":{"type":"object"},"body":{}}}) },"annotations":{"readOnlyHint":tool.method == "GET","destructiveHint":tool.method == "DELETE","openWorldHint":true},"_meta":{"provider":tool.provider,"category":tool.category,"price_micros":tool.price_micros}})).collect();
             // Plannotator-shaped artifact tools — native to conduit::artifact (kleis::kvlog backed),
             // NOT HTTP-backed. Exposed so any MCP client (codex, claude, pi, oh-my-pi) can publish/read
@@ -1639,8 +1639,8 @@ async fn cli_list(
         .get("x-ptyktos-tenant")
         .and_then(|v| v.to_str().ok());
     let tools = state.cli_tools.read().await;
-    let visible: Vec<_> = tools.values().filter(|tool| tool.tenant_id.as_deref().map_or(true, |owner| Some(owner) == tenant))
-        .filter(|tool| policy.as_ref().map_or(true, |p| matches!(p.role.as_str(), "owner" | "admin") || p.tool_ids.as_ref().map_or(true, |ids| ids.contains(&tool.id))))
+    let visible: Vec<_> = tools.values().filter(|tool| tool.tenant_id.as_deref().is_none_or(|owner| Some(owner) == tenant))
+        .filter(|tool| policy.as_ref().is_none_or(|p| matches!(p.role.as_str(), "owner" | "admin") || p.tool_ids.as_ref().is_none_or(|ids| ids.contains(&tool.id))))
         .map(|tool| json!({"id":tool.id,"tenant_id":tool.tenant_id,"provider":tool.provider,"name":tool.name,"description":tool.description,"binary_id":tool.binary_id,"prefix_args":tool.prefix_args,"allowed_arg_prefixes":tool.allowed_arg_prefixes,"timeout_secs":tool.timeout_secs})).collect();
     Ok(Json(json!({"tools":visible})))
 }
@@ -1705,7 +1705,7 @@ async fn cli_run(
         .filter(|tool| {
             tool.tenant_id
                 .as_deref()
-                .map_or(true, |owner| Some(owner) == tenant.as_deref())
+                .is_none_or(|owner| Some(owner) == tenant.as_deref())
         })
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "CLI tool not found"))?;
     let binary = state.cli_allowlist.get(&tool.binary_id).ok_or_else(|| {
@@ -1745,8 +1745,7 @@ async fn cli_run(
     for binding in &tool.credential_env {
         let value = tenant
             .as_deref()
-            .map(|t| entries.get(&format!("tenant:{t}:{}", binding.credential_name)))
-            .flatten()
+            .and_then(|t| entries.get(&format!("tenant:{t}:{}", binding.credential_name)))
             .or_else(|| entries.get(&binding.credential_name))
             .ok_or_else(|| {
                 error(
@@ -1902,7 +1901,7 @@ async fn list_skills(
         .filter(|s| {
             s.tenant_id
                 .as_deref()
-                .map_or(true, |owner| Some(owner) == tenant)
+                .is_none_or(|owner| Some(owner) == tenant)
         })
         .filter(|s| {
             query.is_empty()
@@ -1931,7 +1930,7 @@ async fn skill_get(
     match skills.get(&name).filter(|s| {
         s.tenant_id
             .as_deref()
-            .map_or(true, |owner| Some(owner) == tenant)
+            .is_none_or(|owner| Some(owner) == tenant)
     }) {
         Some(skill) => Ok(Json(json!({"skill": skill}))),
         None => Err(error(StatusCode::NOT_FOUND, "skill not found")),
@@ -2374,7 +2373,7 @@ fn tenant_credential(
 
 fn base64url_no_pad(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity((bytes.len() * 4 + 2) / 3);
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
     for chunk in bytes.chunks(3) {
         let n = (u32::from(chunk[0]) << 16)
             | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
@@ -2641,6 +2640,7 @@ fn persist_json(path: &PathBuf, value: &impl Serialize) -> Result<(), String> {
     std::fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
+#[allow(clippy::explicit_counter_loop)]
 fn persist_files_atomic(files: Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
     let id = NEXT_TXN_ID.fetch_add(1, Ordering::Relaxed);
     let mut staged = Vec::new();
@@ -2786,7 +2786,7 @@ fn load_credentials(
 }
 
 fn decode_hex_vec(value: &str) -> Result<Vec<u8>, String> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err("invalid hex data".into());
     }
     (0..value.len())
@@ -2857,6 +2857,7 @@ fn start_outbox_driver(
 }
 
 #[tokio::main]
+#[allow(clippy::explicit_counter_loop)]
 async fn main() {
     let service_token =
         std::env::var("CONDUIT_SERVICE_TOKEN").expect("CONDUIT_SERVICE_TOKEN is required");

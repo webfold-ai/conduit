@@ -401,7 +401,7 @@ impl ToolRegistry {
             .filter(|t| {
                 let matches_category = category
                     .as_ref()
-                    .map_or(true, |c| t.category.to_lowercase() == *c);
+                    .is_none_or(|c| t.category.to_lowercase() == *c);
                 let haystack = format!(
                     "{} {} {} {} {}",
                     t.id, t.provider, t.name, t.description, t.category
@@ -905,6 +905,7 @@ fn form_values(value: &Value) -> Result<Vec<String>, RegistryError> {
     }
 }
 
+#[allow(clippy::nonminimal_bool)] // padding-rule conditions kept as written for readability
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
     fn digit(byte: u8) -> Option<u8> {
         match byte {
@@ -917,7 +918,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
         }
     }
     let bytes = input.as_bytes();
-    if bytes.len() > 44_739_244 || bytes.len() % 4 != 0 {
+    if bytes.len() > 44_739_244 || !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
@@ -961,7 +962,7 @@ fn now_ms() -> i64 {
 pub(crate) fn visible_to(tool: &HttpTool, tenant_id: Option<&str>) -> bool {
     tool.tenant_id
         .as_deref()
-        .map_or(true, |owner| Some(owner) == tenant_id)
+        .is_none_or(|owner| Some(owner) == tenant_id)
 }
 
 fn tenant_credential_key(tenant: &str, name: &str) -> String {

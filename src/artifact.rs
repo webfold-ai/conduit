@@ -276,12 +276,11 @@ fn json_ref(meta: &Kvlog, blobs: &Kvlog, reference: &str) -> Option<Value> {
     };
     let json = meta.get(&key)?;
     let parsed: Value = serde_json::from_str(json).ok()?;
-    let parsed: Value = serde_json::from_str(json).ok()?;
     let sha256 = parsed.get("sha256")?.as_str()?;
     let blob_key = format!("blob:{}", sha256);
     let b64 = blobs.get(&blob_key);
     let b64 = b64?;
-    let bytes = base64_decode(&b64)?;
+    let bytes = base64_decode(b64)?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -1569,7 +1568,7 @@ mod tests {
             assert!(
                 calls.iter().any(
                     |(label, asserted)| label == &format!("artifact/{artifact_id}")
-                        && asserted == &[artifact_id.clone()]
+                        && asserted == std::slice::from_ref(&artifact_id)
                 ),
                 "hook not called for {artifact_id}: {calls:?}"
             );
