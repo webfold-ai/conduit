@@ -83,7 +83,11 @@ pub fn token_suffix(token: u64) -> String {
     let mut v: u64 = token;
     while i < 16 {
         let nib: u8 = (v & 0x0000_0000_0000_000f) as u8;
-        buf[15 - i] = if nib < 10 { b'0' + nib } else { b'a' + (nib - 10) };
+        buf[15 - i] = if nib < 10 {
+            b'0' + nib
+        } else {
+            b'a' + (nib - 10)
+        };
         v >>= 4;
         i += 1;
     }

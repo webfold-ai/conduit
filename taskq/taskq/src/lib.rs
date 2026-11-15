@@ -52,8 +52,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 pub use taskq_core::{
-    Claim, Event, Fence, State, TaskState, TaskStateKind, DEFAULT_LEASE_TICKS,
-    DEFAULT_MAX_FAILURES,
+    Claim, Event, Fence, State, TaskState, TaskStateKind, DEFAULT_LEASE_TICKS, DEFAULT_MAX_FAILURES,
 };
 
 use std::collections::BTreeMap;
@@ -82,7 +81,12 @@ enum DecodedRecord {
 
 fn encode_event(ev: &Event) -> Vec<u8> {
     match ev {
-        Event::Enqueued { task_id, target, payload_offset, payload_len } => {
+        Event::Enqueued {
+            task_id,
+            target,
+            payload_offset,
+            payload_len,
+        } => {
             let mut buf = Vec::new();
             buf.push(TAG_ENQUEUED);
             buf.extend_from_slice(&task_id.to_be_bytes());
@@ -93,7 +97,11 @@ fn encode_event(ev: &Event) -> Vec<u8> {
             buf.extend_from_slice(&payload_len.to_be_bytes());
             buf
         }
-        Event::Claimed { task_id, worker, deadline_tick } => {
+        Event::Claimed {
+            task_id,
+            worker,
+            deadline_tick,
+        } => {
             let mut buf = Vec::new();
             buf.push(TAG_CLAIMED);
             buf.extend_from_slice(&task_id.to_be_bytes());
@@ -103,7 +111,11 @@ fn encode_event(ev: &Event) -> Vec<u8> {
             buf.extend_from_slice(&deadline_tick.to_be_bytes());
             buf
         }
-        Event::Heartbeat { task_id, fence, deadline_tick } => {
+        Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick,
+        } => {
             let mut buf = Vec::new();
             buf.push(TAG_HEARTBEAT);
             buf.extend_from_slice(&task_id.to_be_bytes());
@@ -118,7 +130,11 @@ fn encode_event(ev: &Event) -> Vec<u8> {
             buf.extend_from_slice(&fence.to_be_bytes());
             buf
         }
-        Event::Failed { task_id, fence, retry_at_tick } => {
+        Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        } => {
             let mut buf = Vec::new();
             buf.push(TAG_FAILED);
             buf.extend_from_slice(&task_id.to_be_bytes());
@@ -194,7 +210,11 @@ fn decode_record(buf: &[u8]) -> Result<DecodedRecord, DecodeError> {
             if !r.is_empty() {
                 return Err(DecodeError::Trailing);
             }
-            Ok(DecodedRecord::Event(Event::Claimed { task_id, worker, deadline_tick }))
+            Ok(DecodedRecord::Event(Event::Claimed {
+                task_id,
+                worker,
+                deadline_tick,
+            }))
         }
         TAG_HEARTBEAT => {
             let (task_id, r) = read_u64(rest)?;
@@ -203,7 +223,11 @@ fn decode_record(buf: &[u8]) -> Result<DecodedRecord, DecodeError> {
             if !r.is_empty() {
                 return Err(DecodeError::Trailing);
             }
-            Ok(DecodedRecord::Event(Event::Heartbeat { task_id, fence, deadline_tick }))
+            Ok(DecodedRecord::Event(Event::Heartbeat {
+                task_id,
+                fence,
+                deadline_tick,
+            }))
         }
         TAG_DONE => {
             let (task_id, r) = read_u64(rest)?;
@@ -220,7 +244,11 @@ fn decode_record(buf: &[u8]) -> Result<DecodedRecord, DecodeError> {
             if !r.is_empty() {
                 return Err(DecodeError::Trailing);
             }
-            Ok(DecodedRecord::Event(Event::Failed { task_id, fence, retry_at_tick }))
+            Ok(DecodedRecord::Event(Event::Failed {
+                task_id,
+                fence,
+                retry_at_tick,
+            }))
         }
         TAG_RELEASED => {
             let (task_id, r) = read_u64(rest)?;
@@ -312,10 +340,7 @@ impl TaskQueue {
     }
 
     /// Like [`open`] but allows the caller to pick an fsync policy.
-    pub fn open_with_policy(
-        dir: impl AsRef<Path>,
-        policy: FsyncPolicy,
-    ) -> io::Result<Self> {
+    pub fn open_with_policy(dir: impl AsRef<Path>, policy: FsyncPolicy) -> io::Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         fs::create_dir_all(&dir)?;
         let data_path = dir.join("events.log");
@@ -413,9 +438,7 @@ impl TaskQueue {
             // Body only — sangdb-log's frame header is unrelated to our
             // wire codec. The body begins with our tag byte.
             match decode_record(&body) {
-                Ok(DecodedRecord::Event(ev)) => {
-                    self.state.apply(&ev)
-                },
+                Ok(DecodedRecord::Event(ev)) => self.state.apply(&ev),
                 Ok(DecodedRecord::Payload { task_id, bytes }) => {
                     self.payloads.insert(task_id, bytes);
                 }
@@ -524,22 +547,27 @@ impl TaskQueue {
         maybe_sync(&mut self.log, self.policy)?;
         let fence = self.state.fence_of(task_id);
         Ok(match self.state.state_of(task_id) {
-            Some(TaskState::Leased { worker: w, deadline: d }) if w == worker && *d == deadline => {
-                Some(Claim { task_id, deadline, fence, worker: worker.to_owned() })
-            }
+            Some(TaskState::Leased {
+                worker: w,
+                deadline: d,
+            }) if w == worker && *d == deadline => Some(Claim {
+                task_id,
+                deadline,
+                fence,
+                worker: worker.to_owned(),
+            }),
             _ => None,
         })
     }
 
     /// Worker extends its lease to a new `deadline_tick`. `fence` must
     /// match the task's current fence (the fence returned by `claim`).
-    pub fn heartbeat(
-        &mut self,
-        task_id: u64,
-        fence: Fence,
-        deadline_tick: u64,
-    ) -> io::Result<()> {
-        self.mutate(Event::Heartbeat { task_id, fence, deadline_tick })
+    pub fn heartbeat(&mut self, task_id: u64, fence: Fence, deadline_tick: u64) -> io::Result<()> {
+        self.mutate(Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick,
+        })
     }
 
     /// Worker successfully completed the task. The task transitions to
@@ -551,13 +579,12 @@ impl TaskQueue {
     /// Worker could not complete the task; it is returned to the queue
     /// and becomes eligible again at `retry_at_tick`. If this is the
     /// `max_failures`th failure, the task transitions to `Dead`.
-    pub fn fail(
-        &mut self,
-        task_id: u64,
-        fence: Fence,
-        retry_at_tick: u64,
-    ) -> io::Result<()> {
-        self.mutate(Event::Failed { task_id, fence, retry_at_tick })
+    pub fn fail(&mut self, task_id: u64, fence: Fence, retry_at_tick: u64) -> io::Result<()> {
+        self.mutate(Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        })
     }
 
     /// Worker voluntarily released the task. It is returned to the
@@ -630,7 +657,10 @@ fn ioerr_writer(e: sangdb_log::WriterError) -> io::Error {
 /// automatically at group boundaries, Manual at the caller's explicit
 /// `sync()`). This keeps the bench workloads tractable while
 /// preserving production durability semantics.
-fn maybe_sync(log: &mut sangdb_log::Log<sangdb_log::FileWriter>, policy: sangdb_log::FsyncPolicy) -> io::Result<()> {
+fn maybe_sync(
+    log: &mut sangdb_log::Log<sangdb_log::FileWriter>,
+    policy: sangdb_log::FsyncPolicy,
+) -> io::Result<()> {
     match policy {
         sangdb_log::FsyncPolicy::EveryRecord => log.sync().map_err(ioerr_writer),
         _ => Ok(()),
@@ -653,7 +683,10 @@ mod tests {
         let dir = fresh_dir();
         let mut tq = TaskQueue::open(dir.path()).unwrap();
         let id = tq.enqueue("opencode", b"hello").unwrap();
-        let claim = tq.claim("worker-a", 10).unwrap().expect("a task is pending");
+        let claim = tq
+            .claim("worker-a", 10)
+            .unwrap()
+            .expect("a task is pending");
         assert_eq!(claim.task_id, id);
         tq.done(claim.task_id, claim.fence).unwrap();
         drop(tq);
@@ -688,7 +721,11 @@ mod tests {
         }
         let mut b = TaskQueue::open(dir.path()).unwrap();
         let claim = b.claim("worker", 10).unwrap().expect("B sees A's task");
-        assert_eq!(b.payload(claim.task_id), Some(&b"hi"[..]), "B sees A's task");
+        assert_eq!(
+            b.payload(claim.task_id),
+            Some(&b"hi"[..]),
+            "B sees A's task"
+        );
     }
 
     #[test]

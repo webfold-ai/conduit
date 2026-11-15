@@ -176,7 +176,9 @@ pub enum HookSink {
     /// Placeholder. Treats writes as `eprintln!` debug-log lines.
     /// See `conduit/src/hcom.rs` for the disable reason and the TODO
     /// pointing at the drift fix.
-    Lorelake(/* TODO(conduit/hcom): enable once sangdb drift is fixed */ ()),
+    Lorelake(
+        /* TODO(conduit/hcom): enable once sangdb drift is fixed */ (),
+    ),
     /// Discards all writes. Used in tests that assert hook behavior
     /// independently from sink behavior.
     BlackHole,
@@ -274,9 +276,7 @@ impl SinkWriter {
                      (hcom.rs drift). Dropping record at ts={} point={} \
                      actor={} — re-enable hcom.rs and replace this arm to wire \
                      records into the Lorelake event ledger.",
-                    record.ts_unix_ms,
-                    record.point,
-                    record.actor,
+                    record.ts_unix_ms, record.point, record.actor,
                 );
                 Ok(())
             }
@@ -479,7 +479,12 @@ where
 /// or `{ ok: false, error: String }` on `Err` (requires
 /// `E: Display`). Both branches emit a record; the caller decides
 /// whether to swallow the `Err` or surface it (this helper surfaces it).
-pub fn with_hooks_result<T, E, F>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> Result<T, E>
+pub fn with_hooks_result<T, E, F>(
+    bus: &HookBus,
+    point: HookPoint,
+    payload: Value,
+    op: F,
+) -> Result<T, E>
 where
     T: Serialize,
     E: std::fmt::Display,
@@ -504,7 +509,12 @@ where
 /// This is the natural primitive for any caller that already lives
 /// in a tokio runtime — `McpClient::call_tool`, the federation
 /// router, ai-gateway's HTTP handlers, etc.
-pub async fn with_hooks_async<F, Fut, R>(bus: &HookBus, point: HookPoint, payload: Value, op: F) -> R
+pub async fn with_hooks_async<F, Fut, R>(
+    bus: &HookBus,
+    point: HookPoint,
+    payload: Value,
+    op: F,
+) -> R
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = R>,
@@ -1046,12 +1056,10 @@ mod tests {
         let path = fresh_jsonl_path("middleware_err");
         let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
 
-        let r: Result<(), String> = with_hooks(
-            &bus,
-            HookPoint::MemoryFoldAdd,
-            json!({"k": "v"}),
-            || Err("rejected by caller rule".to_string()),
-        );
+        let r: Result<(), String> =
+            with_hooks(&bus, HookPoint::MemoryFoldAdd, json!({"k": "v"}), || {
+                Err("rejected by caller rule".to_string())
+            });
         assert!(r.is_err());
 
         // Both records written.
@@ -1068,12 +1076,10 @@ mod tests {
         let path = fresh_jsonl_path("middleware_result_ok");
         let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
 
-        let r: Result<u32, String> = with_hooks_result(
-            &bus,
-            HookPoint::MemoryFoldAdd,
-            json!({"k": "v"}),
-            || Ok(7_u32),
-        );
+        let r: Result<u32, String> =
+            with_hooks_result(&bus, HookPoint::MemoryFoldAdd, json!({"k": "v"}), || {
+                Ok(7_u32)
+            });
         assert_eq!(r.unwrap(), 7);
 
         let lines = read_jsonl_lines(&path);
@@ -1090,12 +1096,10 @@ mod tests {
         let path = fresh_jsonl_path("middleware_result_err");
         let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
 
-        let r: Result<u32, String> = with_hooks_result(
-            &bus,
-            HookPoint::MemoryFoldAdd,
-            json!({"k": "v"}),
-            || Err("busy".to_string()),
-        );
+        let r: Result<u32, String> =
+            with_hooks_result(&bus, HookPoint::MemoryFoldAdd, json!({"k": "v"}), || {
+                Err("busy".to_string())
+            });
         assert_eq!(r.unwrap_err(), "busy");
 
         let lines = read_jsonl_lines(&path);
@@ -1111,12 +1115,7 @@ mod tests {
         let path = fresh_jsonl_path("panic_safe_ok");
         let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "syndesi.mcp");
 
-        let r = with_hooks_panic_safe(
-            &bus,
-            HookPoint::MemoryFoldAdd,
-            json!({"k": "v"}),
-            || 7_u32,
-        );
+        let r = with_hooks_panic_safe(&bus, HookPoint::MemoryFoldAdd, json!({"k": "v"}), || 7_u32);
         assert_eq!(r.unwrap(), 7);
 
         let lines = read_jsonl_lines(&path);
@@ -1149,8 +1148,14 @@ mod tests {
         assert_eq!(lines.len(), 2, "both before AND after fire on panic");
         assert_eq!(lines[1]["payload"]["ok"], false);
         assert_eq!(lines[1]["payload"]["panic"], true);
-        let msg = lines[1]["payload"]["message"].as_str().expect("message is str");
-        assert!(msg.contains("agent blew up"), "panic message propagated, got: {}", msg);
+        let msg = lines[1]["payload"]["message"]
+            .as_str()
+            .expect("message is str");
+        assert!(
+            msg.contains("agent blew up"),
+            "panic message propagated, got: {}",
+            msg
+        );
 
         let _ = fs::remove_file(&path);
     }
@@ -1165,12 +1170,7 @@ mod tests {
         let bus_ok = HookBus::with_actor(HookSink::Jsonl(path_ok.clone()), "test");
         let bus_panic = HookBus::with_actor(HookSink::Jsonl(path_panic.clone()), "test");
 
-        let _ = with_hooks_panic_safe(
-            &bus_ok,
-            HookPoint::MemoryFoldAdd,
-            json!({}),
-            || 42_u32,
-        );
+        let _ = with_hooks_panic_safe(&bus_ok, HookPoint::MemoryFoldAdd, json!({}), || 42_u32);
         let _ = with_hooks_panic_safe(
             &bus_panic,
             HookPoint::MemoryFoldAdd,
@@ -1197,7 +1197,9 @@ mod tests {
         // and a fresh read+parse recovers the same shape.
         let path = fresh_jsonl_path("large");
         let bus = HookBus::with_actor(HookSink::Jsonl(path.clone()), "test");
-        let big: String = (0..100_000).map(|i| (b'a' + ((i % 26) as u8)) as char).collect();
+        let big: String = (0..100_000)
+            .map(|i| (b'a' + ((i % 26) as u8)) as char)
+            .collect();
         bus.fire_before(HookPoint::MemoryFoldAdd, json!({ "data": big.clone() }));
 
         let lines = read_jsonl_lines(&path);
@@ -1241,10 +1243,7 @@ mod tests {
                 let bus = bus.clone();
                 std::thread::spawn(move || {
                     for i in 0..25 {
-                        bus.fire_before(
-                            HookPoint::MemoryFoldAdd,
-                            json!({ "tid": tid, "i": i }),
-                        );
+                        bus.fire_before(HookPoint::MemoryFoldAdd, json!({ "tid": tid, "i": i }));
                     }
                 })
             })
@@ -1260,7 +1259,10 @@ mod tests {
         // Each (tid, i) appears exactly once.
         let mut seen = std::collections::HashSet::new();
         for l in &lines {
-            let key = (l["payload"]["tid"].as_u64().unwrap(), l["payload"]["i"].as_u64().unwrap());
+            let key = (
+                l["payload"]["tid"].as_u64().unwrap(),
+                l["payload"]["i"].as_u64().unwrap(),
+            );
             assert!(seen.insert(key), "duplicate record for {:?}", key);
         }
         assert_eq!(seen.len(), 200);
@@ -1274,10 +1276,7 @@ mod tests {
         // handles over the same HookBus instance. Both fire to
         // the same sink.
         let path = fresh_jsonl_path("clone");
-        let bus = std::sync::Arc::new(HookBus::with_actor(
-            HookSink::Jsonl(path.clone()),
-            "shared",
-        ));
+        let bus = std::sync::Arc::new(HookBus::with_actor(HookSink::Jsonl(path.clone()), "shared"));
         let bus_b = bus.clone();
         bus.fire_before(HookPoint::MemoryFoldAdd, json!({"from": "a"}));
         bus_b.fire_after(HookPoint::MemoryFoldAdd, json!({"from": "b"}));
@@ -1351,15 +1350,27 @@ mod tests {
         assert!(bus.is_empty());
         struct H0;
         impl Hook for H0 {
-            fn name(&self) -> &'static str { "h0" }
-            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
-            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn name(&self) -> &'static str {
+                "h0"
+            }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
         }
         struct H1;
         impl Hook for H1 {
-            fn name(&self) -> &'static str { "h1" }
-            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
-            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn name(&self) -> &'static str {
+                "h1"
+            }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
         }
         bus.register(Arc::new(H0));
         bus.register(Arc::new(H1));
@@ -1375,15 +1386,27 @@ mod tests {
         // return to their pre-registration counts.
         struct H0;
         impl Hook for H0 {
-            fn name(&self) -> &'static str { "h0" }
-            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
-            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn name(&self) -> &'static str {
+                "h0"
+            }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
         }
         struct H1;
         impl Hook for H1 {
-            fn name(&self) -> &'static str { "h1" }
-            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
-            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> { Ok(()) }
+            fn name(&self) -> &'static str {
+                "h1"
+            }
+            fn before(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
+            fn after(&self, _c: &mut HookContext) -> Result<(), HookError> {
+                Ok(())
+            }
         }
 
         let h0 = Arc::new(H0);
@@ -1442,14 +1465,35 @@ mod tests {
     fn tool_to_hook_point_maps_five_named_primitives() {
         use super::tool_to_hook_point;
         // Convention 1: server_tool form (`memoryfold_add`).
-        assert!(matches!(tool_to_hook_point("memoryfold_add"), HookPoint::MemoryFoldAdd));
-        assert!(matches!(tool_to_hook_point("telos_decide"), HookPoint::TelosDecision));
-        assert!(matches!(tool_to_hook_point("switchyard_route"), HookPoint::SwitchyardRoute));
-        assert!(matches!(tool_to_hook_point("calamine_apeiron_lift"), HookPoint::CalamineLift));
-        assert!(matches!(tool_to_hook_point("webfold_document_cache_hit"), HookPoint::DocumentCacheHit));
+        assert!(matches!(
+            tool_to_hook_point("memoryfold_add"),
+            HookPoint::MemoryFoldAdd
+        ));
+        assert!(matches!(
+            tool_to_hook_point("telos_decide"),
+            HookPoint::TelosDecision
+        ));
+        assert!(matches!(
+            tool_to_hook_point("switchyard_route"),
+            HookPoint::SwitchyardRoute
+        ));
+        assert!(matches!(
+            tool_to_hook_point("calamine_apeiron_lift"),
+            HookPoint::CalamineLift
+        ));
+        assert!(matches!(
+            tool_to_hook_point("webfold_document_cache_hit"),
+            HookPoint::DocumentCacheHit
+        ));
         // Convention 2: dot form (`memoryfold.add`).
-        assert!(matches!(tool_to_hook_point("memoryfold.add"), HookPoint::MemoryFoldAdd));
-        assert!(matches!(tool_to_hook_point("telos.decide"), HookPoint::TelosDecision));
+        assert!(matches!(
+            tool_to_hook_point("memoryfold.add"),
+            HookPoint::MemoryFoldAdd
+        ));
+        assert!(matches!(
+            tool_to_hook_point("telos.decide"),
+            HookPoint::TelosDecision
+        ));
     }
 
     #[test]
@@ -1468,18 +1512,24 @@ mod tests {
         // `cache-hit` is the canonical body; `cache_hit` (snake)
         // also maps to DocumentCacheHit. Anything else for the body
         // falls through to Custom.
-        assert!(matches!(tool_to_hook_point("webfold_cache_hit"), HookPoint::DocumentCacheHit));
-        assert!(matches!(tool_to_hook_point("webfold_cache-hit"), HookPoint::DocumentCacheHit));
-        assert!(matches!(tool_to_hook_point("webfold.something.else"), HookPoint::Custom(_)));
+        assert!(matches!(
+            tool_to_hook_point("webfold_cache_hit"),
+            HookPoint::DocumentCacheHit
+        ));
+        assert!(matches!(
+            tool_to_hook_point("webfold_cache-hit"),
+            HookPoint::DocumentCacheHit
+        ));
+        assert!(matches!(
+            tool_to_hook_point("webfold.something.else"),
+            HookPoint::Custom(_)
+        ));
     }
 
     #[test]
     fn with_hooks_async_fires_before_and_after() {
         let path = fresh_jsonl_path("async_middleware");
-        let bus = std::sync::Arc::new(HookBus::with_actor(
-            HookSink::Jsonl(path.clone()),
-            "test",
-        ));
+        let bus = std::sync::Arc::new(HookBus::with_actor(HookSink::Jsonl(path.clone()), "test"));
 
         // Run on a tokio runtime — the test helper is sync, so we
         // use a one-shot local runtime.
@@ -1511,10 +1561,7 @@ mod tests {
     #[test]
     fn with_hooks_async_result_tags_after_payload_with_ok_value() {
         let path = fresh_jsonl_path("async_middleware_result_ok");
-        let bus = std::sync::Arc::new(HookBus::with_actor(
-            HookSink::Jsonl(path.clone()),
-            "test",
-        ));
+        let bus = std::sync::Arc::new(HookBus::with_actor(HookSink::Jsonl(path.clone()), "test"));
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1541,10 +1588,7 @@ mod tests {
     #[test]
     fn with_hooks_async_result_tags_after_payload_with_error_string() {
         let path = fresh_jsonl_path("async_middleware_result_err");
-        let bus = std::sync::Arc::new(HookBus::with_actor(
-            HookSink::Jsonl(path.clone()),
-            "test",
-        ));
+        let bus = std::sync::Arc::new(HookBus::with_actor(HookSink::Jsonl(path.clone()), "test"));
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

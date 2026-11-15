@@ -12,12 +12,12 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc,
 };
 use std::time::Instant;
 use tokio::sync::{Mutex, Notify, RwLock};
@@ -770,26 +770,50 @@ async fn mcp(
             // NOT HTTP-backed. Exposed so any MCP client (codex, claude, pi, oh-my-pi) can publish/read
             // artifacts via the same /mcp endpoint they use for everything else.
             let artifact_tools = vec![
-                ("artifact_capabilities", "Discover Plannotator artifact server capabilities"),
+                (
+                    "artifact_capabilities",
+                    "Discover Plannotator artifact server capabilities",
+                ),
                 ("project_list", "List artifact projects"),
                 ("project_create", "Create an artifact project"),
                 ("project_rename", "Rename an artifact project"),
                 ("project_archive", "Archive an artifact project"),
                 ("project_unarchive", "Unarchive an artifact project"),
-                ("artifact_create_upload", "Stage a new artifact upload (returns upload URLs)"),
-                ("artifact_commit_upload", "Commit a staged upload to a new/immutable artifact version"),
-                ("artifact_list", "List artifacts, optionally filtered by project"),
+                (
+                    "artifact_create_upload",
+                    "Stage a new artifact upload (returns upload URLs)",
+                ),
+                (
+                    "artifact_commit_upload",
+                    "Commit a staged upload to a new/immutable artifact version",
+                ),
+                (
+                    "artifact_list",
+                    "List artifacts, optionally filtered by project",
+                ),
                 ("artifact_get", "Get artifact metadata + current version"),
-                ("artifact_open", "Read raw artifact content (single version)"),
+                (
+                    "artifact_open",
+                    "Read raw artifact content (single version)",
+                ),
                 ("artifact_version_list", "List all versions of an artifact"),
                 ("artifact_diff", "Diff two versions of an artifact"),
                 ("artifact_set_visibility", "Change artifact access setting"),
                 ("artifact_set_tags", "Replace artifact tags"),
-                ("artifact_restore_version", "Restore a previous artifact version as current"),
+                (
+                    "artifact_restore_version",
+                    "Restore a previous artifact version as current",
+                ),
                 ("artifact_delete", "Delete an artifact"),
-                ("comment_list", "List comment threads on an artifact version"),
+                (
+                    "comment_list",
+                    "List comment threads on an artifact version",
+                ),
                 ("comment_get", "Get a single comment thread"),
-                ("comment_create", "Create a comment thread on an artifact version"),
+                (
+                    "comment_create",
+                    "Create a comment thread on an artifact version",
+                ),
                 ("comment_reply", "Reply to a comment thread"),
                 ("comment_update", "Edit a comment thread or reply"),
                 ("comment_resolve", "Mark a comment thread as resolved"),
@@ -816,8 +840,10 @@ async fn mcp(
             // Route Plannotator-shaped artifact tools (artifact_*, project_*, comment_*) directly
             // to conduit::artifact — these aren't HTTP-backed tools, they're native
             // Plannotator-API calls against the local kleis::kvlog-backed artifact store.
-            if conduit::artifact::is_artifact_tool(name) || name.starts_with("artifact_")
-                || name.starts_with("project_") || name.starts_with("comment_")
+            if conduit::artifact::is_artifact_tool(name)
+                || name.starts_with("artifact_")
+                || name.starts_with("project_")
+                || name.starts_with("comment_")
             {
                 let arguments = params
                     .get("arguments")
@@ -837,7 +863,8 @@ async fn mcp(
                     Err(e) => Ok(Json(json!({
                         "jsonrpc":"2.0","id":id,
                         "result":{"content":[{"type":"text","text":e}],"isError":true}
-                    })).into_response()),
+                    }))
+                    .into_response()),
                 };
             }
             member_policy(&headers, &state, true, Some(name)).await?;
@@ -2797,9 +2824,7 @@ async fn shutdown_signal() {
 fn start_outbox_driver(
     stats: &Arc<conduit::outbox_driver::DriverStats>,
 ) -> Option<conduit::outbox_driver::DriverHandle> {
-    use conduit::outbox_driver::{
-        DriverConfig, DriverState, spawn_operately, stderr_sink,
-    };
+    use conduit::outbox_driver::{spawn_operately, stderr_sink, DriverConfig, DriverState};
     let cfg = match DriverConfig::from_env() {
         Ok(Some(cfg)) => cfg,
         Ok(None) => {
@@ -2852,20 +2877,26 @@ async fn main() {
     // Install caretaker-evidence sink - ED25519-signed audit log of every artifact publish.
     // Default location: $CONDUIT_EVIDENCE_PATH or ./data/evidence.jsonl
     // Key source: $CONDUIT_EVIDENCE_KEY_HEX (64-char hex = ed25519 32-byte seed)
-    let evidence_path = std::env::var("CONDUIT_EVIDENCE_PATH")
-        .unwrap_or_else(|_| "./data/evidence.jsonl".into());
+    let evidence_path =
+        std::env::var("CONDUIT_EVIDENCE_PATH").unwrap_or_else(|_| "./data/evidence.jsonl".into());
     if let Ok(key_hex) = std::env::var("CONDUIT_EVIDENCE_KEY_HEX") {
         if key_hex.len() == 64 {
             let mut seed = [0u8; 32];
             let mut idx = 0;
             let mut ok = true;
             for c in key_hex.as_bytes().chunks(2) {
-                if idx >= 32 || c.len() != 2 { ok = false; break; }
+                if idx >= 32 || c.len() != 2 {
+                    ok = false;
+                    break;
+                }
                 let hi = (c[0] as char).to_digit(16);
                 let lo = (c[1] as char).to_digit(16);
                 match (hi, lo) {
                     (Some(h), Some(l)) => seed[idx] = (h * 16 + l) as u8,
-                    _ => { ok = false; break; }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
                 }
                 idx += 1;
             }
@@ -2880,7 +2911,10 @@ async fn main() {
                     caretaker_evidence::install_sink(std::sync::Arc::new(sink));
                     eprintln!("caretaker-evidence: signing events to {}", evidence_path);
                 } else {
-                    eprintln!("caretaker-evidence: failed to open {}, evidence will be dropped", evidence_path);
+                    eprintln!(
+                        "caretaker-evidence: failed to open {}, evidence will be dropped",
+                        evidence_path
+                    );
                 }
             }
         }
@@ -3069,16 +3103,31 @@ async fn main() {
         .route("/v1/skills/{name}", get(skill_get).delete(skill_remove))
         // Artifact server (Plannotator-compatible) - backed by conduit::artifact
         .route("/v1/artifacts/capabilities", get(artifact_capabilities))
-        .route("/v1/artifacts/projects", get(artifact_list_projects).post(artifact_create_project))
-        .route("/v1/artifacts/projects/{id}", get(artifact_get_project).delete(artifact_archive_project))
+        .route(
+            "/v1/artifacts/projects",
+            get(artifact_list_projects).post(artifact_create_project),
+        )
+        .route(
+            "/v1/artifacts/projects/{id}",
+            get(artifact_get_project).delete(artifact_archive_project),
+        )
         .route("/v1/artifacts/projects/{id}/artifacts", get(artifact_list))
         .route("/v1/artifacts/{id}", get(artifact_get))
         .route("/v1/artifacts/{id}/raw", get(artifact_raw))
         .route("/v1/artifacts/{id}/versions", get(artifact_versions))
-        .route("/v1/artifacts/{id}/versions/{v}/raw", get(artifact_version_raw))
+        .route(
+            "/v1/artifacts/{id}/versions/{v}/raw",
+            get(artifact_version_raw),
+        )
         .route("/v1/artifacts/uploads", post(artifact_create_upload))
-        .route("/v1/artifacts/uploads/{id}/bytes/{index}", post(artifact_upload_bytes))
-        .route("/v1/artifacts/uploads/{id}/commit", post(artifact_commit_upload))
+        .route(
+            "/v1/artifacts/uploads/{id}/bytes/{index}",
+            post(artifact_upload_bytes),
+        )
+        .route(
+            "/v1/artifacts/uploads/{id}/commit",
+            post(artifact_commit_upload),
+        )
         .with_state(state);
     let addr = std::env::var("CONDUIT_BIND").unwrap_or_else(|_| "127.0.0.1:8181".into());
     let listener = tokio::net::TcpListener::bind(&addr)
@@ -3099,211 +3148,218 @@ async fn main() {
         eprintln!("conduit-outbox: driver exit={exit:?}");
     }
 
+    // ============================================================================
+    // Artifact server handlers (Plannotator-compatible, backed by kleis::kvlog)
+    // ============================================================================
 
-// ============================================================================
-// Artifact server handlers (Plannotator-compatible, backed by kleis::kvlog)
-// ============================================================================
+    async fn artifact_capabilities(
+        headers: HeaderMap,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let _ = headers;
+        Ok(Json(json!({
+            "capabilities": ["projects", "staged_uploads", "immutable_versions", "comments", "review_html", "raw_download"],
+            "max_file_bytes": 64 * 1024 * 1024,
+            "max_files_per_artifact": 256,
+            "upload_ttl_seconds": 15 * 60,
+            "storage": "kleis_kvlog",
+            "versioning": "content_addressed_sha256"
+        })))
+    }
 
-async fn artifact_capabilities(
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let _ = headers;
-    Ok(Json(json!({
-        "capabilities": ["projects", "staged_uploads", "immutable_versions", "comments", "review_html", "raw_download"],
-        "max_file_bytes": 64 * 1024 * 1024,
-        "max_files_per_artifact": 256,
-        "upload_ttl_seconds": 15 * 60,
-        "storage": "kleis_kvlog",
-        "versioning": "content_addressed_sha256"
-    })))
-}
+    async fn artifact_list_projects() -> Json<Value> {
+        let s = conduit::artifact::project_list_json();
+        Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))
+    }
 
-async fn artifact_list_projects() -> Json<Value> {
-    let s = conduit::artifact::project_list_json();
-    Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))
-}
-
-async fn artifact_create_project(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    match conduit::artifact::project_create_json(&body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
-    }
-}
-
-async fn artifact_get_project(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"id": id});
-    match conduit::artifact::artifact_management_json("project_get", &body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
-    }
-}
-
-async fn artifact_archive_project(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"id": id});
-    match conduit::artifact::artifact_management_json("project_archive", &body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
-    }
-}
-
-async fn artifact_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"projectId": id});
-    match conduit::artifact::artifact_list_json(&body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, e)),
-    }
-}
-
-async fn artifact_get(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"artifactId": id});
-    match conduit::artifact::artifact_get_json(&body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
-    }
-}
-
-async fn artifact_raw(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Response, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"artifactId": id});
-    match conduit::artifact::artifact_open_json(&body.to_string()) {
-        Ok(s) => {
-            let v: Value = serde_json::from_str(&s).unwrap_or_default();
-            let content = v.get("content").and_then(Value::as_str).unwrap_or("");
-            Ok(Response::builder()
-                .header("content-type", "application/octet-stream")
-                .body(axum::body::Body::from(content.to_string()))
-                .unwrap())
+    async fn artifact_create_project(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
-        Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
-    }
-}
-
-async fn artifact_versions(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"artifactId": id});
-    match conduit::artifact::artifact_version_list_json(&body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
-    }
-}
-
-async fn artifact_version_raw(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((id, v)): Path<(String, String)>,
-) -> Result<Response, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-    }
-    let body = json!({"artifactId": id, "versionId": v});
-    match conduit::artifact::artifact_open_json(&body.to_string()) {
-        Ok(s) => {
-            let v: Value = serde_json::from_str(&s).unwrap_or_default();
-            let content = v.get("content").and_then(Value::as_str).unwrap_or("");
-            Ok(Response::builder()
-                .header("content-type", "application/octet-stream")
-                .body(axum::body::Body::from(content.to_string()))
-                .unwrap())
+        match conduit::artifact::project_create_json(&body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
         }
-        Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
     }
-}
 
-async fn artifact_create_upload(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    async fn artifact_get_project(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path(id): Path<String>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"id": id});
+        match conduit::artifact::artifact_management_json("project_get", &body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
+        }
     }
-    match conduit::artifact::create_upload_json(&body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
-    }
-}
 
-async fn artifact_upload_bytes(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((id, index)): Path<(String, usize)>,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    async fn artifact_archive_project(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path(id): Path<String>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"id": id});
+        match conduit::artifact::artifact_management_json("project_archive", &body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
+        }
     }
-    // Body should be {"data": "<base64>"} or {"content": "<base64>"}
-    let b64 = body.get("data").or_else(|| body.get("content")).and_then(Value::as_str).unwrap_or("");
-    use base64::Engine;
-    let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
-        Ok(b) => b,
-        Err(e) => return Err(error(StatusCode::BAD_REQUEST, format!("base64 decode: {e}"))),
-    };
-    match conduit::artifact::upload_bytes(&id, index, &bytes) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
-    }
-}
 
-async fn artifact_commit_upload(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if !authorized(&headers, &state.service_token) {
-        return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+    async fn artifact_list(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path(id): Path<String>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"projectId": id});
+        match conduit::artifact::artifact_list_json(&body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, e)),
+        }
     }
-    match conduit::artifact::commit_upload_json(&body.to_string()) {
-        Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
-        Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
-    }
-}
 
+    async fn artifact_get(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path(id): Path<String>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"artifactId": id});
+        match conduit::artifact::artifact_get_json(&body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
+        }
+    }
+
+    async fn artifact_raw(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path(id): Path<String>,
+    ) -> Result<Response, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"artifactId": id});
+        match conduit::artifact::artifact_open_json(&body.to_string()) {
+            Ok(s) => {
+                let v: Value = serde_json::from_str(&s).unwrap_or_default();
+                let content = v.get("content").and_then(Value::as_str).unwrap_or("");
+                Ok(Response::builder()
+                    .header("content-type", "application/octet-stream")
+                    .body(axum::body::Body::from(content.to_string()))
+                    .unwrap())
+            }
+            Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
+        }
+    }
+
+    async fn artifact_versions(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path(id): Path<String>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"artifactId": id});
+        match conduit::artifact::artifact_version_list_json(&body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
+        }
+    }
+
+    async fn artifact_version_raw(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path((id, v)): Path<(String, String)>,
+    ) -> Result<Response, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let body = json!({"artifactId": id, "versionId": v});
+        match conduit::artifact::artifact_open_json(&body.to_string()) {
+            Ok(s) => {
+                let v: Value = serde_json::from_str(&s).unwrap_or_default();
+                let content = v.get("content").and_then(Value::as_str).unwrap_or("");
+                Ok(Response::builder()
+                    .header("content-type", "application/octet-stream")
+                    .body(axum::body::Body::from(content.to_string()))
+                    .unwrap())
+            }
+            Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
+        }
+    }
+
+    async fn artifact_create_upload(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        match conduit::artifact::create_upload_json(&body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
+        }
+    }
+
+    async fn artifact_upload_bytes(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Path((id, index)): Path<(String, usize)>,
+        Json(body): Json<Value>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        // Body should be {"data": "<base64>"} or {"content": "<base64>"}
+        let b64 = body
+            .get("data")
+            .or_else(|| body.get("content"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        use base64::Engine;
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) {
+            Ok(b) => b,
+            Err(e) => {
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    format!("base64 decode: {e}"),
+                ))
+            }
+        };
+        match conduit::artifact::upload_bytes(&id, index, &bytes) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
+        }
+    }
+
+    async fn artifact_commit_upload(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        match conduit::artifact::commit_upload_json(&body.to_string()) {
+            Ok(s) => Ok(Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))),
+            Err(e) => Err(error(StatusCode::BAD_REQUEST, e)),
+        }
+    }
 }

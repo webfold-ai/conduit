@@ -13,9 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use taskbus_outbox::token::{embed_token, extract_token};
-use taskbus_outbox::types::{
-    AckState, Action, Intent, Observed, OutboxEvent, ProviderStatus,
-};
+use taskbus_outbox::types::{AckState, Action, Intent, Observed, OutboxEvent, ProviderStatus};
 use taskbus_outbox::{outbox, reconcile};
 
 // ---------------------------------------------------------------------------
@@ -215,7 +213,8 @@ pub fn step_send(
     };
     let view: outbox::OutboxView = outbox::fold(&driver.log);
     let keys: Vec<u64> = intents.iter().map(|x| x.key).collect();
-    let acked: Vec<AckState> = outbox::view_to_ack_state(&view, &outbox::insertion_order(&driver.log), &keys);
+    let acked: Vec<AckState> =
+        outbox::view_to_ack_state(&view, &outbox::insertion_order(&driver.log), &keys);
 
     // The list().get() snapshot the reconcile reads.
     let observed: Vec<Observed> = provider.list_visible();
@@ -291,7 +290,13 @@ pub fn step(
     provider.tick();
     match step {
         FaultStep::Send => step_send(intents, provider, driver, i, outcome),
-        FaultStep::TimeoutBeforeAck => step_send(intents, provider, driver, i, CreateOutcome::TimeoutAfterSuccess),
+        FaultStep::TimeoutBeforeAck => step_send(
+            intents,
+            provider,
+            driver,
+            i,
+            CreateOutcome::TimeoutAfterSuccess,
+        ),
         FaultStep::Server500 => step_send(intents, provider, driver, i, CreateOutcome::Server500),
         FaultStep::CrashRestart => {
             // Drop in-memory state but keep the outbox log.

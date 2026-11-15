@@ -96,7 +96,9 @@ pub fn has_sensitive_key(value: &Value) -> bool {
 pub fn has_unscanned_file(value: &Value) -> bool {
     match value {
         Value::Object(fields) => {
-            fields.get("$file").is_some_and(|file| file.get("base64").is_some())
+            fields
+                .get("$file")
+                .is_some_and(|file| file.get("base64").is_some())
                 || fields.values().any(has_unscanned_file)
         }
         Value::Array(items) => items.iter().any(has_unscanned_file),
@@ -123,6 +125,8 @@ mod tests {
 
     #[test]
     fn identifies_unscanned_file_payloads() {
-        assert!(has_unscanned_file(&json!({"body":{"image":{"$file":{"base64":"AA=="}}}})));
+        assert!(has_unscanned_file(
+            &json!({"body":{"image":{"$file":{"base64":"AA=="}}}})
+        ));
     }
 }

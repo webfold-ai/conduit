@@ -45,10 +45,19 @@ pub enum ProviderStatus {
 ///                            caller can drop the intent locally.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
-    Create { key: u64 },
-    SetStatus { provider_id: String, status: ProviderStatus },
-    Skip { key: u64 },
-    AckLocal { key: u64 },
+    Create {
+        key: u64,
+    },
+    SetStatus {
+        provider_id: String,
+        status: ProviderStatus,
+    },
+    Skip {
+        key: u64,
+    },
+    AckLocal {
+        key: u64,
+    },
 }
 
 /// Per-key view of what we have already done for an intent.
@@ -73,10 +82,19 @@ pub enum Action {
 ///                  observed status, or `AckLocal` if it matches.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AckState {
-    Fresh { key: u64 },
-    Done { key: u64 },
-    InFlight { key: u64 },
-    Cooldown { key: u64, remaining: u64 },
+    Fresh {
+        key: u64,
+    },
+    Done {
+        key: u64,
+    },
+    InFlight {
+        key: u64,
+    },
+    Cooldown {
+        key: u64,
+        remaining: u64,
+    },
     Created {
         key: u64,
         provider_id: String,
@@ -88,24 +106,38 @@ pub enum AckState {
 /// Replay = fold over this log = current per-key view.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum OutboxEvent {
-    Enqueued { key: u64 },
-    CreateSent { key: u64 },
+    Enqueued {
+        key: u64,
+    },
+    CreateSent {
+        key: u64,
+    },
     CreateAcked {
         key: u64,
         provider_id: String,
         status: ProviderStatus,
     },
-    StatusSent { key: u64, status: ProviderStatus },
-    Acked { key: u64 },
+    StatusSent {
+        key: u64,
+        status: ProviderStatus,
+    },
+    Acked {
+        key: u64,
+    },
     /// A Create attempt failed; back off for `retry_after_ticks`
     /// driver ticks before retrying. The fold keeps a separate
     /// per-key cooldown map for this — see [`crate::outbox::fold`].
-    Failed { key: u64, retry_after_ticks: u64 },
+    Failed {
+        key: u64,
+        retry_after_ticks: u64,
+    },
     /// A cooldown tick. The fold counts these per key and reduces
     /// the cooldown to `retry_after_ticks` of the latest `Failed`
     /// minus the number of subsequent `Ticked` events for that key.
     /// Saturating at zero.
-    Ticked { key: u64 },
+    Ticked {
+        key: u64,
+    },
 }
 
 /// Reasons a token extractor can fail. The reconcile layer treats every

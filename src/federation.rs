@@ -155,12 +155,9 @@ pub async fn call_federated_with_hooks(
     }
     let upstream = &mut upstreams[entry.upstream_idx];
     let tool_name = entry.tool.name.clone();
-    let result = dispatch_federated_with_hooks(
-        bus,
-        prefixed,
-        arguments,
-        move |args| async move { upstream.client.call_tool(&tool_name, args).await },
-    )
+    let result = dispatch_federated_with_hooks(bus, prefixed, arguments, move |args| async move {
+        upstream.client.call_tool(&tool_name, args).await
+    })
     .await?;
     Some(result)
 }

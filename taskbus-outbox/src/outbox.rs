@@ -45,15 +45,24 @@ use crate::types::{AckState, OutboxEvent, ProviderStatus};
 /// these (see [`crate::reconcile`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ActionView {
-    Fresh { key: u64 },
+    Fresh {
+        key: u64,
+    },
     Created {
         key: u64,
         provider_id: String,
         status: ProviderStatus,
     },
-    InFlight { key: u64 },
-    Cooldown { key: u64, remaining: u64 },
-    Done { key: u64 },
+    InFlight {
+        key: u64,
+    },
+    Cooldown {
+        key: u64,
+        remaining: u64,
+    },
+    Done {
+        key: u64,
+    },
 }
 
 /// Result of folding the log: one [`ActionView`] per known key, in
@@ -331,11 +340,14 @@ pub fn view_to_ack_state(
         let acked: AckState = match (av, cooldown_remaining) {
             (_, Some(remaining)) if remaining > 0 => AckState::Cooldown { key: k, remaining },
             (ActionView::Fresh { key }, _) => AckState::Fresh { key },
-            (ActionView::Created {
-                 key,
-                 provider_id,
-                 status,
-             }, _) => AckState::Created {
+            (
+                ActionView::Created {
+                    key,
+                    provider_id,
+                    status,
+                },
+                _,
+            ) => AckState::Created {
                 key,
                 provider_id,
                 status,

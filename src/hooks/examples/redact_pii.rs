@@ -98,8 +98,7 @@ fn looks_like_email(s: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
         }
         // Local-part char only — anything else fails the email shape.
-        let is_local = b.is_ascii_alphanumeric()
-            || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-');
+        let is_local = b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-');
         if !is_local {
             return false;
         }

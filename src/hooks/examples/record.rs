@@ -122,18 +122,12 @@ impl RecordHook {
     /// Snapshot the current record list. Cloned, so further fires
     /// don't mutate the returned list.
     pub fn snapshot(&self) -> Vec<RecordedCall> {
-        self.log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Number of captured calls so far. Test helper.
     pub fn len(&self) -> usize {
-        self.log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     /// True when no calls have been captured. Test helper.
@@ -154,7 +148,8 @@ impl RecordHook {
         if let Some(cap) = self.cap {
             let mut guard = self.log.lock().unwrap_or_else(|e| e.into_inner());
             if guard.len() >= cap {
-                self.dropped.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.dropped
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return;
             }
             guard.push(call);

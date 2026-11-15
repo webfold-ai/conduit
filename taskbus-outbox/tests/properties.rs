@@ -12,15 +12,13 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{
-    all_step_choices, distinct_token_count, gen_intents, run_schedule,
-    token_to_count, tokenized_rows, CreateOutcome, DriverState, FakeProvider, FaultStep,
+    all_step_choices, distinct_token_count, gen_intents, run_schedule, token_to_count,
+    tokenized_rows, CreateOutcome, DriverState, FakeProvider, FaultStep,
 };
 use taskbus_outbox::outbox;
 use taskbus_outbox::reconcile::reconcile;
 use taskbus_outbox::token::{embed_token, extract_token, fnv1a_64};
-use taskbus_outbox::types::{
-    AckState, Action, Intent, Observed, OutboxEvent, ProviderStatus,
-};
+use taskbus_outbox::types::{AckState, Action, Intent, Observed, OutboxEvent, ProviderStatus};
 
 // ---------------------------------------------------------------------------
 // fn-pointer aliases — the property checker type, enforced by the brief.
@@ -71,7 +69,11 @@ pub fn check_o1(reconcile_fn: ReconcileFn) -> Result<(), String> {
         let mut cur: Vec<(FaultStep, usize, CreateOutcome)> = Vec::new();
         recurse(
             &step_choices,
-            &[CreateOutcome::Ok, CreateOutcome::TimeoutAfterSuccess, CreateOutcome::Server500],
+            &[
+                CreateOutcome::Ok,
+                CreateOutcome::TimeoutAfterSuccess,
+                CreateOutcome::Server500,
+            ],
             2,
             4,
             &mut cur,
@@ -548,7 +550,11 @@ fn o1_exactly_once_real_pass_total_task_count() {
         let mut cur: Vec<(FaultStep, usize, CreateOutcome)> = Vec::new();
         recurse(
             &step_choices,
-            &[CreateOutcome::Ok, CreateOutcome::TimeoutAfterSuccess, CreateOutcome::Server500],
+            &[
+                CreateOutcome::Ok,
+                CreateOutcome::TimeoutAfterSuccess,
+                CreateOutcome::Server500,
+            ],
             2,
             3,
             &mut cur,
@@ -733,7 +739,11 @@ fn m5_survives_o1_intentionally() {
     // is the "no mutant is only detected by the checker
     // accidentally" check the brief asks for.
     let r: Result<(), String> = check_o1(reconcile);
-    assert!(r.is_ok(), "O1 real impl must still pass; got: {:?}", r.err());
+    assert!(
+        r.is_ok(),
+        "O1 real impl must still pass; got: {:?}",
+        r.err()
+    );
     // And a sanity check that the O1 checker doesn't accidentally
     // detect M5: replace the fold with the M5 fold and run a
     // driver sequence. The number of provider tasks must equal
@@ -750,7 +760,11 @@ fn m5_survives_o1_intentionally() {
     // M5 doesn't change the provider's task count; only the
     // fold's internal provider_id. The driver uses the real fold,
     // so the provider rows are still 2 (one per intent).
-    assert_eq!(provider.tasks.len(), 2, "M5 (fold-only bug) must not affect provider task count");
+    assert_eq!(
+        provider.tasks.len(),
+        2,
+        "M5 (fold-only bug) must not affect provider task count"
+    );
 }
 
 #[test]

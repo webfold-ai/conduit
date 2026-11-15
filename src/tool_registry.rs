@@ -1030,16 +1030,23 @@ mod privacy_tests {
             let mut chunk = [0u8; 4096];
             loop {
                 let n = stream.read(&mut chunk).await.unwrap();
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 bytes.extend_from_slice(&chunk[..n]);
                 if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
                     let headers = String::from_utf8_lossy(&bytes[..end]);
-                    let body_len = headers.lines().find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|value| value.trim().parse::<usize>().ok())
-                    }).unwrap_or(0);
-                    if bytes.len() >= end + 4 + body_len { break; }
+                    let body_len = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|value| value.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if bytes.len() >= end + 4 + body_len {
+                        break;
+                    }
                 }
             }
             let body = r#"{"email":"bob@example.com"}"#;

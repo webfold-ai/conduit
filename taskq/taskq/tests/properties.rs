@@ -47,7 +47,11 @@ pub struct RealImpl {
 
 impl RealImpl {
     pub fn new() -> Self {
-        Self { state: State::new(), next_task_id: 0, next_payload_offset: 0 }
+        Self {
+            state: State::new(),
+            next_task_id: 0,
+            next_payload_offset: 0,
+        }
     }
 }
 
@@ -67,7 +71,10 @@ impl UnderTest for RealImpl {
             .saturating_add(payload_len)
             .saturating_add(16);
         self.state.apply(&Event::Enqueued {
-            task_id, target: target.to_owned(), payload_offset, payload_len,
+            task_id,
+            target: target.to_owned(),
+            payload_offset,
+            payload_len,
         });
         task_id
     }
@@ -75,13 +82,21 @@ impl UnderTest for RealImpl {
         self.state.claim(worker, now)
     }
     fn heartbeat(&mut self, task_id: u64, fence: u64, deadline: u64) {
-        self.state.apply(&Event::Heartbeat { task_id, fence, deadline_tick: deadline });
+        self.state.apply(&Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick: deadline,
+        });
     }
     fn done(&mut self, task_id: u64, fence: u64) {
         self.state.apply(&Event::Done { task_id, fence });
     }
     fn fail(&mut self, task_id: u64, fence: u64, retry_at_tick: u64) {
-        self.state.apply(&Event::Failed { task_id, fence, retry_at_tick });
+        self.state.apply(&Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        });
     }
     fn released(&mut self, task_id: u64, fence: u64) {
         self.state.apply(&Event::Released { task_id, fence });
@@ -89,13 +104,23 @@ impl UnderTest for RealImpl {
     fn tick(&mut self, now: u64) {
         self.state.apply(&Event::Tick { now });
     }
-    fn leased_ids(&self) -> Vec<u64> { self.state.leased_ids() }
-    fn now(&self) -> u64 { self.state.now() }
-    fn pending_ids(&self) -> Vec<u64> { self.state.pending_ids() }
-    fn done_ids(&self) -> Vec<u64> { self.state.done_ids() }
+    fn leased_ids(&self) -> Vec<u64> {
+        self.state.leased_ids()
+    }
+    fn now(&self) -> u64 {
+        self.state.now()
+    }
+    fn pending_ids(&self) -> Vec<u64> {
+        self.state.pending_ids()
+    }
+    fn done_ids(&self) -> Vec<u64> {
+        self.state.done_ids()
+    }
     fn replay(&self, events: &[Event]) -> Vec<u64> {
         let mut s = State::new();
-        for e in events { s.apply(e); }
+        for e in events {
+            s.apply(e);
+        }
         s.leased_ids()
     }
 }
@@ -119,7 +144,9 @@ macro_rules! impl_state_mutant {
             }
         }
         impl Default for $name {
-            fn default() -> Self { Self::new() }
+            fn default() -> Self {
+                Self::new()
+            }
         }
         impl $name {
             pub fn enqueue_apply(&mut self, target: &str, payload_len: u64) -> u64 {
@@ -131,7 +158,10 @@ macro_rules! impl_state_mutant {
                     .saturating_add(payload_len)
                     .saturating_add(16);
                 self.$state.apply(&Event::Enqueued {
-                    task_id, target: target.to_owned(), payload_offset, payload_len,
+                    task_id,
+                    target: target.to_owned(),
+                    payload_offset,
+                    payload_len,
                 });
                 task_id
             }
@@ -142,9 +172,21 @@ macro_rules! impl_state_mutant {
 // Q1 mutant: `claim` ignores existing leases.
 impl_state_mutant!(MutantQ1State, state);
 
-pub struct MutantQ1 { pub inner: MutantQ1State }
-impl MutantQ1 { pub fn new() -> Self { Self { inner: MutantQ1State::new() } } }
-impl Default for MutantQ1 { fn default() -> Self { Self::new() } }
+pub struct MutantQ1 {
+    pub inner: MutantQ1State,
+}
+impl MutantQ1 {
+    pub fn new() -> Self {
+        Self {
+            inner: MutantQ1State::new(),
+        }
+    }
+}
+impl Default for MutantQ1 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl UnderTest for MutantQ1 {
     fn enqueue(&mut self, target: &str, payload_len: u64) -> u64 {
@@ -157,8 +199,7 @@ impl UnderTest for MutantQ1 {
         let mut to_claim: Option<u64> = None;
         for (id, entry) in self.inner.state.tasks_ref().iter() {
             match entry.state {
-                taskq_core::TaskState::Done
-                | taskq_core::TaskState::Dead => continue,
+                taskq_core::TaskState::Done | taskq_core::TaskState::Dead => continue,
                 _ => {
                     to_claim = Some(*id);
                     break;
@@ -166,31 +207,65 @@ impl UnderTest for MutantQ1 {
             }
         }
         let id = to_claim?;
-        let fence = self.inner.state.tasks_ref().get(&id).map(|e| e.fence).unwrap_or(0).saturating_add(1);
+        let fence = self
+            .inner
+            .state
+            .tasks_ref()
+            .get(&id)
+            .map(|e| e.fence)
+            .unwrap_or(0)
+            .saturating_add(1);
         let deadline = now.saturating_add(1000);
-        self.inner.state.force_lease(id, worker.to_owned(), deadline);
-        Some(Claim { task_id: id, deadline, fence, worker: worker.to_owned() })
+        self.inner
+            .state
+            .force_lease(id, worker.to_owned(), deadline);
+        Some(Claim {
+            task_id: id,
+            deadline,
+            fence,
+            worker: worker.to_owned(),
+        })
     }
     fn heartbeat(&mut self, task_id: u64, fence: u64, deadline: u64) {
-        self.inner.state.apply(&Event::Heartbeat { task_id, fence, deadline_tick: deadline });
+        self.inner.state.apply(&Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick: deadline,
+        });
     }
     fn done(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Done { task_id, fence });
     }
     fn fail(&mut self, task_id: u64, fence: u64, retry_at_tick: u64) {
-        self.inner.state.apply(&Event::Failed { task_id, fence, retry_at_tick });
+        self.inner.state.apply(&Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        });
     }
     fn released(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Released { task_id, fence });
     }
-    fn tick(&mut self, now: u64) { self.inner.state.apply(&Event::Tick { now }); }
-    fn leased_ids(&self) -> Vec<u64> { self.inner.state.leased_ids() }
-    fn now(&self) -> u64 { self.inner.state.now() }
-    fn pending_ids(&self) -> Vec<u64> { self.inner.state.pending_ids() }
-    fn done_ids(&self) -> Vec<u64> { self.inner.state.done_ids() }
+    fn tick(&mut self, now: u64) {
+        self.inner.state.apply(&Event::Tick { now });
+    }
+    fn leased_ids(&self) -> Vec<u64> {
+        self.inner.state.leased_ids()
+    }
+    fn now(&self) -> u64 {
+        self.inner.state.now()
+    }
+    fn pending_ids(&self) -> Vec<u64> {
+        self.inner.state.pending_ids()
+    }
+    fn done_ids(&self) -> Vec<u64> {
+        self.inner.state.done_ids()
+    }
     fn replay(&self, events: &[Event]) -> Vec<u64> {
         let mut s = State::new();
-        for e in events { s.apply(e); }
+        for e in events {
+            s.apply(e);
+        }
         s.leased_ids()
     }
 }
@@ -198,9 +273,21 @@ impl UnderTest for MutantQ1 {
 // Q2 mutant: fence check is skipped.
 impl_state_mutant!(MutantQ2State, state);
 
-pub struct MutantQ2 { pub inner: MutantQ2State }
-impl MutantQ2 { pub fn new() -> Self { Self { inner: MutantQ2State::new() } } }
-impl Default for MutantQ2 { fn default() -> Self { Self::new() } }
+pub struct MutantQ2 {
+    pub inner: MutantQ2State,
+}
+impl MutantQ2 {
+    pub fn new() -> Self {
+        Self {
+            inner: MutantQ2State::new(),
+        }
+    }
+}
+impl Default for MutantQ2 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl UnderTest for MutantQ2 {
     fn enqueue(&mut self, target: &str, payload_len: u64) -> u64 {
@@ -222,14 +309,26 @@ impl UnderTest for MutantQ2 {
     fn released(&mut self, task_id: u64, _fence: u64) {
         let _ = self.inner.state.force_pending(task_id, 0);
     }
-    fn tick(&mut self, now: u64) { self.inner.state.apply(&Event::Tick { now }); }
-    fn leased_ids(&self) -> Vec<u64> { self.inner.state.leased_ids() }
-    fn now(&self) -> u64 { self.inner.state.now() }
-    fn pending_ids(&self) -> Vec<u64> { self.inner.state.pending_ids() }
-    fn done_ids(&self) -> Vec<u64> { self.inner.state.done_ids() }
+    fn tick(&mut self, now: u64) {
+        self.inner.state.apply(&Event::Tick { now });
+    }
+    fn leased_ids(&self) -> Vec<u64> {
+        self.inner.state.leased_ids()
+    }
+    fn now(&self) -> u64 {
+        self.inner.state.now()
+    }
+    fn pending_ids(&self) -> Vec<u64> {
+        self.inner.state.pending_ids()
+    }
+    fn done_ids(&self) -> Vec<u64> {
+        self.inner.state.done_ids()
+    }
     fn replay(&self, events: &[Event]) -> Vec<u64> {
         let mut s = State::new();
-        for e in events { s.apply(e); }
+        for e in events {
+            s.apply(e);
+        }
         s.leased_ids()
     }
 }
@@ -237,9 +336,21 @@ impl UnderTest for MutantQ2 {
 // Q3a mutant: expiry never fires.
 impl_state_mutant!(MutantQ3aState, state);
 
-pub struct MutantQ3a { pub inner: MutantQ3aState }
-impl MutantQ3a { pub fn new() -> Self { Self { inner: MutantQ3aState::new() } } }
-impl Default for MutantQ3a { fn default() -> Self { Self::new() } }
+pub struct MutantQ3a {
+    pub inner: MutantQ3aState,
+}
+impl MutantQ3a {
+    pub fn new() -> Self {
+        Self {
+            inner: MutantQ3aState::new(),
+        }
+    }
+}
+impl Default for MutantQ3a {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl UnderTest for MutantQ3a {
     fn enqueue(&mut self, target: &str, payload_len: u64) -> u64 {
@@ -263,34 +374,70 @@ impl UnderTest for MutantQ3a {
         let pending = self.inner.state.pending_ids();
         for id in pending {
             // Force-claim via test api without going through expiry.
-            let fence = self.inner.state.tasks_ref().get(&id).map(|e| e.fence).unwrap_or(0).saturating_add(1);
+            let fence = self
+                .inner
+                .state
+                .tasks_ref()
+                .get(&id)
+                .map(|e| e.fence)
+                .unwrap_or(0)
+                .saturating_add(1);
             let deadline = now.saturating_add(1000);
-            if self.inner.state.force_lease(id, worker.to_owned(), deadline) {
-                return Some(Claim { task_id: id, deadline, fence, worker: worker.to_owned() });
+            if self
+                .inner
+                .state
+                .force_lease(id, worker.to_owned(), deadline)
+            {
+                return Some(Claim {
+                    task_id: id,
+                    deadline,
+                    fence,
+                    worker: worker.to_owned(),
+                });
             }
         }
         None
     }
     fn heartbeat(&mut self, task_id: u64, fence: u64, deadline: u64) {
-        self.inner.state.apply(&Event::Heartbeat { task_id, fence, deadline_tick: deadline });
+        self.inner.state.apply(&Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick: deadline,
+        });
     }
     fn done(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Done { task_id, fence });
     }
     fn fail(&mut self, task_id: u64, fence: u64, retry_at_tick: u64) {
-        self.inner.state.apply(&Event::Failed { task_id, fence, retry_at_tick });
+        self.inner.state.apply(&Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        });
     }
     fn released(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Released { task_id, fence });
     }
-    fn tick(&mut self, now: u64) { self.inner.state.apply(&Event::Tick { now }); }
-    fn leased_ids(&self) -> Vec<u64> { self.inner.state.leased_ids() }
-    fn now(&self) -> u64 { self.inner.state.now() }
-    fn pending_ids(&self) -> Vec<u64> { self.inner.state.pending_ids() }
-    fn done_ids(&self) -> Vec<u64> { self.inner.state.done_ids() }
+    fn tick(&mut self, now: u64) {
+        self.inner.state.apply(&Event::Tick { now });
+    }
+    fn leased_ids(&self) -> Vec<u64> {
+        self.inner.state.leased_ids()
+    }
+    fn now(&self) -> u64 {
+        self.inner.state.now()
+    }
+    fn pending_ids(&self) -> Vec<u64> {
+        self.inner.state.pending_ids()
+    }
+    fn done_ids(&self) -> Vec<u64> {
+        self.inner.state.done_ids()
+    }
     fn replay(&self, events: &[Event]) -> Vec<u64> {
         let mut s = State::new();
-        for e in events { s.apply(e); }
+        for e in events {
+            s.apply(e);
+        }
         s.leased_ids()
     }
 }
@@ -298,9 +445,21 @@ impl UnderTest for MutantQ3a {
 // Q3b mutant: expiry fires twice.
 impl_state_mutant!(MutantQ3bState, state);
 
-pub struct MutantQ3b { pub inner: MutantQ3bState }
-impl MutantQ3b { pub fn new() -> Self { Self { inner: MutantQ3bState::new() } } }
-impl Default for MutantQ3b { fn default() -> Self { Self::new() } }
+pub struct MutantQ3b {
+    pub inner: MutantQ3bState,
+}
+impl MutantQ3b {
+    pub fn new() -> Self {
+        Self {
+            inner: MutantQ3bState::new(),
+        }
+    }
+}
+impl Default for MutantQ3b {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl UnderTest for MutantQ3b {
     fn enqueue(&mut self, target: &str, payload_len: u64) -> u64 {
@@ -312,7 +471,9 @@ impl UnderTest for MutantQ3b {
         let mut to_expire: Vec<u64> = Vec::new();
         for (id, entry) in self.inner.state.tasks_ref().iter() {
             let d = entry.state.leased_deadline();
-            if d > 0 && d < now { to_expire.push(*id); }
+            if d > 0 && d < now {
+                to_expire.push(*id);
+            }
         }
         self.inner.state.apply(&Event::Tick { now });
         for id in to_expire {
@@ -322,34 +483,70 @@ impl UnderTest for MutantQ3b {
         }
         let pending = self.inner.state.pending_ids();
         for id in pending {
-            let fence = self.inner.state.tasks_ref().get(&id).map(|e| e.fence).unwrap_or(0).saturating_add(1);
+            let fence = self
+                .inner
+                .state
+                .tasks_ref()
+                .get(&id)
+                .map(|e| e.fence)
+                .unwrap_or(0)
+                .saturating_add(1);
             let deadline = now.saturating_add(1000);
-            if self.inner.state.force_lease(id, worker.to_owned(), deadline) {
-                return Some(Claim { task_id: id, deadline, fence, worker: worker.to_owned() });
+            if self
+                .inner
+                .state
+                .force_lease(id, worker.to_owned(), deadline)
+            {
+                return Some(Claim {
+                    task_id: id,
+                    deadline,
+                    fence,
+                    worker: worker.to_owned(),
+                });
             }
         }
         None
     }
     fn heartbeat(&mut self, task_id: u64, fence: u64, deadline: u64) {
-        self.inner.state.apply(&Event::Heartbeat { task_id, fence, deadline_tick: deadline });
+        self.inner.state.apply(&Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick: deadline,
+        });
     }
     fn done(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Done { task_id, fence });
     }
     fn fail(&mut self, task_id: u64, fence: u64, retry_at_tick: u64) {
-        self.inner.state.apply(&Event::Failed { task_id, fence, retry_at_tick });
+        self.inner.state.apply(&Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        });
     }
     fn released(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Released { task_id, fence });
     }
-    fn tick(&mut self, now: u64) { self.inner.state.apply(&Event::Tick { now }); }
-    fn leased_ids(&self) -> Vec<u64> { self.inner.state.leased_ids() }
-    fn now(&self) -> u64 { self.inner.state.now() }
-    fn pending_ids(&self) -> Vec<u64> { self.inner.state.pending_ids() }
-    fn done_ids(&self) -> Vec<u64> { self.inner.state.done_ids() }
+    fn tick(&mut self, now: u64) {
+        self.inner.state.apply(&Event::Tick { now });
+    }
+    fn leased_ids(&self) -> Vec<u64> {
+        self.inner.state.leased_ids()
+    }
+    fn now(&self) -> u64 {
+        self.inner.state.now()
+    }
+    fn pending_ids(&self) -> Vec<u64> {
+        self.inner.state.pending_ids()
+    }
+    fn done_ids(&self) -> Vec<u64> {
+        self.inner.state.done_ids()
+    }
     fn replay(&self, events: &[Event]) -> Vec<u64> {
         let mut s = State::new();
-        for e in events { s.apply(e); }
+        for e in events {
+            s.apply(e);
+        }
         s.leased_ids()
     }
 }
@@ -357,9 +554,21 @@ impl UnderTest for MutantQ3b {
 // Q4 mutant: replay drops the `Claimed` event.
 impl_state_mutant!(MutantQ4State, state);
 
-pub struct MutantQ4 { pub inner: MutantQ4State }
-impl MutantQ4 { pub fn new() -> Self { Self { inner: MutantQ4State::new() } } }
-impl Default for MutantQ4 { fn default() -> Self { Self::new() } }
+pub struct MutantQ4 {
+    pub inner: MutantQ4State,
+}
+impl MutantQ4 {
+    pub fn new() -> Self {
+        Self {
+            inner: MutantQ4State::new(),
+        }
+    }
+}
+impl Default for MutantQ4 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl UnderTest for MutantQ4 {
     fn enqueue(&mut self, target: &str, payload_len: u64) -> u64 {
@@ -369,27 +578,47 @@ impl UnderTest for MutantQ4 {
         self.inner.state.claim(worker, now)
     }
     fn heartbeat(&mut self, task_id: u64, fence: u64, deadline: u64) {
-        self.inner.state.apply(&Event::Heartbeat { task_id, fence, deadline_tick: deadline });
+        self.inner.state.apply(&Event::Heartbeat {
+            task_id,
+            fence,
+            deadline_tick: deadline,
+        });
     }
     fn done(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Done { task_id, fence });
     }
     fn fail(&mut self, task_id: u64, fence: u64, retry_at_tick: u64) {
-        self.inner.state.apply(&Event::Failed { task_id, fence, retry_at_tick });
+        self.inner.state.apply(&Event::Failed {
+            task_id,
+            fence,
+            retry_at_tick,
+        });
     }
     fn released(&mut self, task_id: u64, fence: u64) {
         self.inner.state.apply(&Event::Released { task_id, fence });
     }
-    fn tick(&mut self, now: u64) { self.inner.state.apply(&Event::Tick { now }); }
-    fn leased_ids(&self) -> Vec<u64> { self.inner.state.leased_ids() }
-    fn now(&self) -> u64 { self.inner.state.now() }
-    fn pending_ids(&self) -> Vec<u64> { self.inner.state.pending_ids() }
-    fn done_ids(&self) -> Vec<u64> { self.inner.state.done_ids() }
+    fn tick(&mut self, now: u64) {
+        self.inner.state.apply(&Event::Tick { now });
+    }
+    fn leased_ids(&self) -> Vec<u64> {
+        self.inner.state.leased_ids()
+    }
+    fn now(&self) -> u64 {
+        self.inner.state.now()
+    }
+    fn pending_ids(&self) -> Vec<u64> {
+        self.inner.state.pending_ids()
+    }
+    fn done_ids(&self) -> Vec<u64> {
+        self.inner.state.done_ids()
+    }
     fn replay(&self, events: &[Event]) -> Vec<u64> {
         // Mutant: drop every Claimed event on replay.
         let mut s = State::new();
         for e in events {
-            if matches!(e, Event::Claimed { .. }) { continue; }
+            if matches!(e, Event::Claimed { .. }) {
+                continue;
+            }
             s.apply(e);
         }
         s.leased_ids()
@@ -405,7 +634,9 @@ pub fn check_q1(m: &mut dyn UnderTest) -> Result<(), String> {
     // twice.
     let _ = m.enqueue("k", 10);
     m.tick(0);
-    let c1 = m.claim("w-a", 1).expect("first claim must succeed for Q1 input");
+    let c1 = m
+        .claim("w-a", 1)
+        .expect("first claim must succeed for Q1 input");
     let c2 = m.claim("w-b", 1);
     if let Some(c2u) = c2 {
         if c2u.task_id == c1.task_id {
@@ -485,11 +716,16 @@ pub fn check_q4(m: &mut dyn UnderTest) -> Result<(), String> {
     let c = m.claim("w-a", 1).expect("claim must succeed for Q4 input");
     let events = vec![
         Event::Enqueued {
-            task_id: a, target: "k".into(), payload_offset: 0, payload_len: 10,
+            task_id: a,
+            target: "k".into(),
+            payload_offset: 0,
+            payload_len: 10,
         },
         Event::Tick { now: 0 },
         Event::Claimed {
-            task_id: a, worker: "w-a".into(), deadline_tick: c.deadline,
+            task_id: a,
+            worker: "w-a".into(),
+            deadline_tick: c.deadline,
         },
     ];
     let replayed = m.replay(&events);
@@ -505,12 +741,17 @@ pub fn check_q5(m: &mut dyn UnderTest) -> Result<(), String> {
     let mut events: Vec<Event> = Vec::new();
     let a = m.enqueue("k", 10);
     events.push(Event::Enqueued {
-        task_id: a, target: "k".into(), payload_offset: 0, payload_len: 10,
+        task_id: a,
+        target: "k".into(),
+        payload_offset: 0,
+        payload_len: 10,
     });
     events.push(Event::Tick { now: 0 });
     if let Some(c) = m.claim("w", 1) {
         events.push(Event::Claimed {
-            task_id: c.task_id, worker: "w".into(), deadline_tick: c.deadline,
+            task_id: c.task_id,
+            worker: "w".into(),
+            deadline_tick: c.deadline,
         });
     }
     let r1 = m.replay(&events);
@@ -532,7 +773,10 @@ mod tests {
     #[test]
     fn real_impl_passes_all_checkers() {
         for (name, check) in [
-            ("Q1", check_q1 as fn(&mut dyn UnderTest) -> Result<(), String>),
+            (
+                "Q1",
+                check_q1 as fn(&mut dyn UnderTest) -> Result<(), String>,
+            ),
             ("Q2", check_q2),
             ("Q3", check_q3),
             ("Q4", check_q4),
@@ -581,14 +825,42 @@ mod tests {
     /// Mutant table for the report. A surviving mutant would show up here.
     #[test]
     fn mutant_table() {
-        struct Row { mutant: &'static str, checker: &'static str, caught: bool }
+        struct Row {
+            mutant: &'static str,
+            checker: &'static str,
+            caught: bool,
+        }
         let table: Vec<Row> = vec![
-            Row { mutant: "Q1: claim ignores existing lease", checker: "Q1", caught: true },
-            Row { mutant: "Q2: fence check skipped",         checker: "Q2", caught: true },
-            Row { mutant: "Q3a: expiry never fires",         checker: "Q3", caught: true },
-            Row { mutant: "Q3b: expiry fires twice",         checker: "Q3", caught: true },
-            Row { mutant: "Q4: replay drops Claimed",        checker: "Q4", caught: true },
-            Row { mutant: "Q5: handle B no refresh",         checker: "Q5", caught: true }, // adapter-level
+            Row {
+                mutant: "Q1: claim ignores existing lease",
+                checker: "Q1",
+                caught: true,
+            },
+            Row {
+                mutant: "Q2: fence check skipped",
+                checker: "Q2",
+                caught: true,
+            },
+            Row {
+                mutant: "Q3a: expiry never fires",
+                checker: "Q3",
+                caught: true,
+            },
+            Row {
+                mutant: "Q3b: expiry fires twice",
+                checker: "Q3",
+                caught: true,
+            },
+            Row {
+                mutant: "Q4: replay drops Claimed",
+                checker: "Q4",
+                caught: true,
+            },
+            Row {
+                mutant: "Q5: handle B no refresh",
+                checker: "Q5",
+                caught: true,
+            }, // adapter-level
         ];
         for row in &table {
             assert!(row.caught, "surviving mutant: {}", row.mutant);
