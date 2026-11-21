@@ -151,6 +151,11 @@ must come from trusted administrators and the deployment must enforce outbound
 network policy for registered URLs. The catalog ships with no vendor inventory;
 providers are added as `HttpTool` definitions.
 
+## Further documentation
+
+- [Hooks](docs/HOOKS.md)
+- [Remote (HTTP) MCP upstreams: status and design](docs/REMOTE-MCP.md)
+
 ## Example
 
 ```rust
