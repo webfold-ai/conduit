@@ -6,12 +6,15 @@ the `McpConfig::Remote(_)` arm), and `Upstream.client` is a `McpStdioClient` onl
 federating a remote-hosted MCP endpoint such as the Operately/projects board MCP server: a remote endpoint is not a
 spawnable local binary.
 
-A working-note from 2026-09-22 reported that a real implementation had been written (a `src/http_client.rs` with an
+A working note from 2026-09-22 reported that a real implementation had been written (a `src/http_client.rs` with an
 `McpHttpClient`, an enum `federation::McpClient` with `Stdio` and `Http` variants, a fixture server and an integration test).
-No such file or symbol exists on main or in its history (`git grep McpHttpClient origin/main` is empty;
-`git log --all -S http_client -- src` finds nothing), so treat that work as not landed. Check the other branches and local
-worktrees before rewriting it. The design below is what that note describes; it is a specification for the implementer,
-not a description of code that exists.
+Checked 2026-11-22: `src/http_client.rs` does not exist on main (`gh api repos/webfold-ai/conduit/contents/src` lists no such
+file), no commit on main touches that path (`gh api 'repos/webfold-ai/conduit/commits?path=src/http_client.rs'` is empty),
+and `McpHttpClient` appears nowhere on main. The only trace in history is a module declaration: commit b34ef9a (a hooks
+commit) added `pub mod http_client;` to `src/lib.rs` and commit 761f334 (also a hooks commit) removed it again, with no file
+behind it in either. Treat the implementation as not landed. Other branches and local worktrees were not searched; look there
+before rewriting it. The design below is what that note describes; it is a specification for the implementer, not a
+description of code that exists.
 
 ## Design
 
