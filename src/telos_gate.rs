@@ -28,6 +28,9 @@
 //! ApprovalRequired`] is never produced by the engine at this rev (see
 //! [`map_decision`]).
 
+use crate::tool_annotations::{
+    classify, short_circuits, side_effect_tags, GateClass, ToolAnnotations,
+};
 use std::path::PathBuf;
 use telos_policy::{
     ActionProposal, AgentContext, Capability, Dec, Decision, PolicyEngine, DEFAULT_PERMIT_CEDAR,
@@ -52,6 +55,12 @@ pub struct ToolGateConfig {
     /// `true` → gate `tools/list` too. Default is `false`
     /// (catalog rendering is cheap; gating is for `tools/call`).
     pub gate_list: bool,
+    /// [`ToolGate::evaluate_tool`]: a tool whose server declares
+    /// `readOnlyHint: true` (and not `destructiveHint: true`) is allowed without
+    /// asking the engine. Default `true`, which is what peregrine's approval tiers
+    /// do. Set `false` to send every call to the engine, e.g. for an upstream you
+    /// do not trust to describe itself honestly.
+    pub trust_read_only_hint: bool,
 }
 
 impl Default for ToolGateConfig {
@@ -61,6 +70,7 @@ impl Default for ToolGateConfig {
             purpose: "conduit.mcp.tools_call".into(),
             tenant_id: "default".into(),
             gate_list: false,
+            trust_read_only_hint: true,
         }
     }
 }
@@ -186,6 +196,38 @@ impl ToolGate {
         Ok(map(&dec))
     }
 
+    /// Annotation-aware gate for a federated MCP tool call.
+    ///
+    /// The tool is classified from the annotations its server advertised in
+    /// `tools/list` (see [`crate::tool_annotations`], the same table as peregrine's
+    /// approval tiers):
+    ///
+    /// * read-only (and [`ToolGateConfig::trust_read_only_hint`]): `Allow`
+    ///   immediately, the engine is not consulted;
+    /// * write, destructive, undeclared, malformed or contradictory: always sent to the
+    ///   engine, with the class carried in `Capability::side_effects`
+    ///   (`tool_call`, `write`, `external_state`, `irreversible`) so policy can key on it.
+    ///
+    /// [`ToolGate::evaluate`] (no annotations) is unchanged and always asks the engine.
+    ///
+    /// # Errors
+    /// See [`ToolGateError`].
+    pub async fn evaluate_tool(
+        &self,
+        tool_name: &str,
+        annotations: Option<&ToolAnnotations>,
+        tenant_id: Option<&str>,
+    ) -> Result<ToolGateDecision, ToolGateError> {
+        let class = classify(annotations);
+        if short_circuits(class, self.config.trust_read_only_hint) {
+            return Ok(ToolGateDecision::Allow);
+        }
+        let proposal = proposal_for_tool(self.config.as_ref(), tool_name, class, annotations);
+        let ctx = AgentContext::no_budget(tenant_id.unwrap_or(&self.config.tenant_id));
+        let dec = self.engine.authorize(&ctx, &proposal).await;
+        Ok(map_decision(&dec))
+    }
+
     /// The engine's raw decision for an arbitrary capability (not an MCP
     /// tool): `capability` is the Cedar `resource.name`, `side_effects` its
     /// `resource.side_effects` set, `purpose` the ZEN purpose. Used by
@@ -221,6 +263,17 @@ fn proposal_for(config: &ToolGateConfig, tool_name: &str) -> ActionProposal {
         side_effects: vec!["tool_call".to_string()],
         max_unit_cost: Dec::ZERO,
     };
+    p
+}
+
+fn proposal_for_tool(
+    config: &ToolGateConfig,
+    tool_name: &str,
+    class: GateClass,
+    annotations: Option<&ToolAnnotations>,
+) -> ActionProposal {
+    let mut p = proposal_for(config, tool_name);
+    p.capability.side_effects = side_effect_tags(class, annotations);
     p
 }
 
@@ -391,5 +444,114 @@ mod tests {
                 "{tool}"
             );
         }
+    }
+
+    // ---- annotation-aware gating (`evaluate_tool`) ------------------------------
+    //
+    // SYNTHETIC bundles. Default-deny Cedar (no `permit`) makes "was the engine
+    // asked?" observable: a short-circuited read tool is allowed, anything that
+    // reaches the engine is denied.
+    const SYNTHETIC_CEDAR_FORBID_IRREVERSIBLE: &str = r#"
+        permit(principal, action, resource);
+        forbid(principal, action, resource) when { resource.side_effects.contains("irreversible") };
+    "#;
+
+    fn ann(read_only: Option<bool>, destructive: Option<bool>) -> ToolAnnotations {
+        ToolAnnotations {
+            read_only_hint: read_only,
+            destructive_hint: destructive,
+            idempotent_hint: None,
+            open_world_hint: Some(true),
+        }
+    }
+
+    fn deny_all_gate(trust_read_only_hint: bool) -> ToolGate {
+        ToolGate::from_sources(
+            ToolGateConfig {
+                trust_read_only_hint,
+                ..ToolGateConfig::default()
+            },
+            SYNTHETIC_CEDAR_NO_PERMIT,
+            UNLIMITED_JDM,
+        )
+        .expect("synthetic bundle must parse")
+    }
+
+    #[tokio::test]
+    async fn a_read_only_tool_short_circuits_allow_without_the_engine() {
+        let gate = deny_all_gate(true);
+        let a = ann(Some(true), Some(false));
+        assert_eq!(
+            gate.evaluate_tool("sre_prometheus_query", Some(&a), None)
+                .await
+                .unwrap(),
+            ToolGateDecision::Allow,
+            "the default-deny engine was not consulted"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_destructive_and_undeclared_tools_always_go_to_the_engine() {
+        let gate = deny_all_gate(true);
+        let cases = [
+            ("sre_argocd_sync", Some(ann(Some(false), Some(true)))),
+            (
+                "sre_alertmanager_create_silence",
+                Some(ann(Some(false), Some(false))),
+            ),
+            ("sre_contradictory", Some(ann(Some(true), Some(true)))),
+            ("sre_undeclared", None),
+            ("sre_open_world_only", Some(ann(None, None))),
+        ];
+        for (tool, a) in cases {
+            let got = gate.evaluate_tool(tool, a.as_ref(), None).await.unwrap();
+            assert!(matches!(got, ToolGateDecision::Deny(_)), "{tool}: {got:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn distrusting_read_only_hints_sends_reads_to_the_engine_too() {
+        let gate = deny_all_gate(false);
+        let a = ann(Some(true), None);
+        assert!(matches!(
+            gate.evaluate_tool("sre_prometheus_query", Some(&a), None)
+                .await
+                .unwrap(),
+            ToolGateDecision::Deny(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn policy_can_key_on_the_irreversible_tag_of_a_destructive_tool() {
+        let gate = ToolGate::from_sources(
+            ToolGateConfig::default(),
+            SYNTHETIC_CEDAR_FORBID_IRREVERSIBLE,
+            UNLIMITED_JDM,
+        )
+        .expect("synthetic bundle must parse");
+        let destructive = ann(Some(false), Some(true));
+        let write = ann(Some(false), Some(false));
+        assert!(matches!(
+            gate.evaluate_tool("sre_argocd_rollback", Some(&destructive), None)
+                .await
+                .unwrap(),
+            ToolGateDecision::Deny(_)
+        ));
+        assert_eq!(
+            gate.evaluate_tool("sre_alertmanager_create_silence", Some(&write), None)
+                .await
+                .unwrap(),
+            ToolGateDecision::Allow
+        );
+    }
+
+    #[tokio::test]
+    async fn the_unannotated_entry_point_is_unchanged() {
+        // `evaluate` still asks the engine for every tool, annotations or not.
+        let gate = deny_all_gate(true);
+        assert!(matches!(
+            gate.evaluate("sre_prometheus_query", None).await.unwrap(),
+            ToolGateDecision::Deny(_)
+        ));
     }
 }

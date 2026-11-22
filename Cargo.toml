@@ -48,7 +48,7 @@ kleis = { git = "https://github.com/webfold-ai/iotadb", rev = "8c7e3f34fe7076f5a
 # bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
 # crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
 # is not used by this member, so it is never fetched).
-caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "e99755f858cd30e4fbb5bb3c1cc34969570910cd" }
+caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "04b9da5abbedf50635c9ba5d2822fb62f9367a92" }
 
 # ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
 # `tool_registry` uses to screen caller arguments before they egress to a
@@ -66,9 +66,13 @@ rquickjs = { version = "0.11", features = ["full-async", "parallel"] }
 oxc = { version = "0.114", features = ["semantic", "transformer", "codegen"] }
 # agent_loop_dispatch.rs: this crate's real (first) implementation of
 # agent_loop::dispatch::McpDispatch (TIM-SPEC.md T10), a thin wrapper over
-# federation::call_federated. Pinned to the same rev syndesi's own
-# Cargo.toml pins, for the same reason (a documented, reproducible build).
-agent-loop = { git = "https://github.com/Ptyktos/agent-loop", rev = "59ea740bb8d9f468d34585c200e10aab2e4a013c" }
+# federation::call_federated. The retired Ptyktos/agent-loop repo no longer exists; its core
+# (action/turn/gate/tool_loop/dispatch) was absorbed into the intent repo, which now lives in
+# webfold-ai/webfold-coding-agent as crates/intent/crates/intent-agent/vendor/agent_loop. The
+# `agent-loop` package there is the leaf crate (serde_json only), so this takes it directly rather
+# than through `intent-agent`, which would pull ureq, tiktoken-rs and the archived memoryfold into
+# conduit's graph. Pinned to a full-sha tip of that repo's default branch.
+agent-loop = { git = "https://github.com/webfold-ai/webfold-coding-agent", rev = "2823699e8348516c1964c8be45ea53a4d1930709", package = "agent-loop" }
 # A2A (Agent-to-Agent) protocol v1.0 — canonical Linux Foundation / Google /
 # Cisco interop surface. Lifted from Nasiko-Labs/nasiko into conduit::a2a.
 a2a-protocol-types = "0.14"
@@ -101,7 +105,7 @@ iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "d3b8214895e5
 # memoryfold at gitlab.tas.twn.network, which neither [patch] nor cargo source
 # replacement can redirect without a vendored lockfile, and the gate never uses
 # the receipt persistence that dependency exists for.
-telos-policy = { git = "https://github.com/Ptyktos/telos", rev = "e2aed4ba7c6d7bb4a841dd999d0f5720b951bb5d" }
+telos-policy = { git = "https://github.com/webfold-ai/telos", rev = "c9c2c0f9a89ec5434ff57b1e0c90f6fa6f099e07" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }

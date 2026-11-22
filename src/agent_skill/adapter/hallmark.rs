@@ -107,6 +107,7 @@ pub enum HallmarkError {
     TooLarge(usize),
 }
 
+#[allow(dead_code)]
 const MAX_BYTES: usize = 1_048_576;
 
 /// The 58-gate hallmark check. Call from the publish step of any
@@ -160,7 +161,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         Regex::new(r"(?i)(font-family\s*:\s*[^;]*(Inter|Roboto|Open Sans|Poppins|Lato|System UI))")
             .unwrap();
     if let Some(m) = default_fonts.find(artifact) {
-        v.push(V_H("V1", "default display font", &m.as_str()));
+        v.push(v_h("V1", "default display font", m.as_str()));
     }
 
     // V2: purple-to-blue/cyan-to-magenta gradient (incl. on text)
@@ -168,38 +169,38 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         Regex::new(r"(?i)linear-gradient\s*\([^)]*(?:purple|blue|cyan|magenta|#[0-9a-f]{3,8})")
             .unwrap();
     if let Some(m) = grad.find(artifact) {
-        v.push(V_H("V2", "purple-to-blue gradient", &m.as_str()));
+        v.push(v_h("V2", "purple-to-blue gradient", m.as_str()));
     }
     // background-clip: text + gradient
     let bct = Regex::new(r"(?i)background-clip\s*:\s*text").unwrap();
     if let Some(m) = bct.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V2",
             "background-clip: text (gradient headline)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V3: 3-equal-column card grid with icon-above-heading
     let three_col = Regex::new(r#"(?i)grid-template-columns\s*:\s*repeat\s*\(\s*3\s*,"#).unwrap();
     if let Some(m) = three_col.find(artifact) {
-        v.push(V_M("V3", "3-equal-column card grid", &m.as_str()));
+        v.push(v_m("V3", "3-equal-column card grid", m.as_str()));
     }
 
     // V4: cards nested
     let nested_card = Regex::new(r"<div[^>]*card[^>]*>\s*<div[^>]*card[^>]*>").unwrap();
     if let Some(m) = nested_card.find(artifact) {
-        v.push(V_M("V4", "card nested inside card", &m.as_str()));
+        v.push(v_m("V4", "card nested inside card", m.as_str()));
     }
 
     // V5: card with thick coloured side-stripe border
     let side_stripe =
         Regex::new(r"(?i)border-left:\s*\d+px\s+solid|border-right:\s*\d+px\s+solid").unwrap();
     if let Some(m) = side_stripe.find(artifact) {
-        v.push(V_M(
+        v.push(v_m(
             "V5",
             "card with coloured side-stripe border",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
@@ -208,7 +209,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         Regex::new(r#"(?i)\bmin-height\s*:\s*100vh[^}]*text-align\s*:\s*center|centered.*hero"#)
             .unwrap();
     if let Some(m) = centered_hero.find(artifact) {
-        v.push(V_M("V6", "centred-everything hero", &m.as_str()));
+        v.push(v_m("V6", "centred-everything hero", m.as_str()));
     }
 
     // V7: pure #000 or #fff as base colour
@@ -216,7 +217,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         Regex::new(r"(?i)(background-color|background)\s*:\s*(#000|#fff|#ffffff|#000000)\b")
             .unwrap();
     if let Some(m) = pure_base.find(artifact) {
-        v.push(V_M("V7", "pure #000 or #fff base colour", &m.as_str()));
+        v.push(v_m("V7", "pure #000 or #fff base colour", m.as_str()));
     }
 
     // ===== Structural gates (8–9) =====
@@ -229,7 +230,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         // template is fine. The upstream's gate is about repeated structural
         // fingerprint, which we can't fingerprint locally. We flag this as
         // a Medium warning for the reviewer.
-        v.push(V_L(
+        v.push(v_l(
             "V8",
             "hero + footer template — check structural fingerprint vs prior builds",
             "",
@@ -239,7 +240,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // V9: sections separated only by whitespace
     let section_gap = Regex::new(r"<section[^>]*>\s*</section>").unwrap();
     if let Some(m) = section_gap.find(artifact) {
-        v.push(V_M("V9", "empty section (only whitespace)", &m.as_str()));
+        v.push(v_m("V9", "empty section (only whitespace)", m.as_str()));
     }
 
     // ===== Microinteractions (10–18) =====
@@ -247,36 +248,36 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // V10: transition-all
     let ta = Regex::new(r"(?i)transition\s*:\s*all\b").unwrap();
     if let Some(m) = ta.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V10",
             "transition-all (specify properties)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V11: hover:scale-105 across multiple
     let scale = Regex::new(r"(?i)hover:scale-\d+|:hover[^{]*transform\s*:\s*scale").unwrap();
     if let Some(m) = scale.find(artifact) {
-        v.push(V_M("V11", "uniform hover-scale", &m.as_str()));
+        v.push(v_m("V11", "uniform hover-scale", m.as_str()));
     }
 
     // V12: bouncy/overshoot easings
     let bounce = Regex::new(r"cubic-bezier\s*\(\s*0\.\d+\s*,\s*1\.\d+\s*,\s*0?\.\d+").unwrap();
     if let Some(m) = bounce.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V12",
             "bouncy/overshoot easing on UI state",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V13: multiple hover effects stacked
     let stacked = Regex::new(r"(?is):hover[^{]*\{[^}]*translate[^}]*scale[^}]*shadow").unwrap();
     if let Some(m) = stacked.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V13",
             "stacked hover effects (translate + scale + shadow)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
@@ -285,36 +286,36 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         Regex::new(r"(?i)transition\s*:\s*[^;]*\b(width|height|top|left|margin|padding)\b")
             .unwrap();
     if let Some(m) = anim_layout.find(artifact) {
-        v.push(V_H("V14", "animating layout property", &m.as_str()));
+        v.push(v_h("V14", "animating layout property", m.as_str()));
     }
 
     // V15: focus ring transition (must be 0ms)
     let focus_trans = Regex::new(r"(?i)focus[^{]*\{[^}]*transition[^}]*opacity").unwrap();
     if let Some(m) = focus_trans.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V15",
             "focus ring transition (must be instant)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V16: celebratory success toast for visible effect
     let toast = Regex::new(r"(?i)toast.*success|success.*toast").unwrap();
     if let Some(m) = toast.find(artifact) {
-        v.push(V_M(
+        v.push(v_m(
             "V16",
             "celebratory success toast for visible effect",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V17: hover/focus delay mismatch
     let tooltip_delay = Regex::new(r"(?i)tooltip.*delay.*\d+").unwrap();
     if let Some(m) = tooltip_delay.find(artifact) {
-        v.push(V_M(
+        v.push(v_m(
             "V17",
             "tooltip hover/focus delay — verify focus is 0ms",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
@@ -322,7 +323,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let rotate = Regex::new(r"(?i)carousel|autoplay|auto-rotate").unwrap();
     let pause_on = Regex::new(r"(?i)pause-on-hover|pause-on-focus|@media.*hover.*pause").unwrap();
     if rotate.is_match(artifact) && !pause_on.is_match(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V18",
             "auto-rotating content lacks pause-on-hover/focus",
             "",
@@ -334,7 +335,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         Regex::new(r"(?i)\b(acme|nexus|seamless|unleash|jane doe|john smith|foo|bar|baz)\b")
             .unwrap();
     if let Some(m) = placebo.find(artifact) {
-        v.push(V_M("V19", "placeholder name / startup cliché", &m.as_str()));
+        v.push(v_m("V19", "placeholder name / startup cliché", m.as_str()));
     }
 
     // ===== Variety (20–21) =====
@@ -342,7 +343,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // V20: missing hallmark stamp
     let stamp = Regex::new(r"Hallmark\s*[·\.]\s*macrostructure").unwrap();
     if kind == ArtifactKind::Html && !stamp.is_match(artifact) {
-        v.push(V_L(
+        v.push(v_l(
             "V20",
             "missing macrostructure stamp in CSS",
             "/* Hallmark · macrostructure: <name> */",
@@ -353,7 +354,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     if kind == ArtifactKind::Html && stamp.is_match(artifact) {
         let spec = Regex::new(r"macrostructure\s*:\s*Specimen").unwrap();
         if spec.is_match(artifact) {
-            v.push(V_L(
+            v.push(v_l(
                 "V21",
                 "Specimen fall-through — was editorial called for?",
                 "",
@@ -366,14 +367,14 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // V22: zero-chroma neutrals
     let zero_chroma = Regex::new(r"(?i)oklch\([^)]*\s0[^)]*\)").unwrap();
     if let Some(m) = zero_chroma.find(artifact) {
-        v.push(V_M("V22", "zero-chroma neutrals (flat greys)", &m.as_str()));
+        v.push(v_m("V22", "zero-chroma neutrals (flat greys)", m.as_str()));
     }
 
     // V23: accent > 5% viewport (heuristic — count OKLCH accent tokens)
     let accent = Regex::new(r"(?i)color:-?\s*accent|--accent").unwrap();
     let accent_count = accent.find_iter(artifact).count();
     if accent_count > 5 {
-        v.push(V_M(
+        v.push(v_m(
             "V23",
             "accent appears >5 times in source (likely >5% viewport)",
             "",
@@ -391,7 +392,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
                 .find_map(|t| t.trim_end_matches("px").trim_end_matches(";").parse().ok());
             if let Some(n) = num {
                 if n % 4 != 0 && n != 0 {
-                    v.push(V_M("V24", "arbitrary spacing value not on 4px scale", &s));
+                    v.push(v_m("V24", "arbitrary spacing value not on 4px scale", s));
                     break;
                 }
             }
@@ -404,7 +405,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     if let Some(c) = pw.captures(artifact) {
         if let Some(n) = c.get(1).and_then(|m| m.as_str().parse::<u32>().ok()) {
             if !(45..=75).contains(&n) {
-                v.push(V_M("V25", "prose max-width outside 45–75 ch", &c[0]));
+                v.push(v_m("V25", "prose max-width outside 45–75 ch", &c[0]));
             }
         }
     }
@@ -413,7 +414,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let has_button = Regex::new(r"<button|<a [^>]*href|<input").unwrap();
     let has_focus = Regex::new(r"(?i):focus-visible|:active|:disabled").unwrap();
     if has_button.is_match(artifact) && !has_focus.is_match(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V26",
             "interactive element lacks focus-visible/active/disabled",
             "",
@@ -424,7 +425,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let anim = Regex::new(r"(?i)@keyframes\s*|animation\s*:|transform\s*:").unwrap();
     let prm = Regex::new(r"(?i)prefers-reduced-motion\s*:\s*reduce").unwrap();
     if anim.is_match(artifact) && !prm.is_match(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V27",
             "motion without prefers-reduced-motion fallback",
             "",
@@ -437,25 +438,25 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let autoplay = Regex::new(r"(?i)<video[^>]*autoplay[^>]*>").unwrap();
     let sound = Regex::new(r"(?i)autoplay[^>]*sound|autoplay[^>]*\.mp3").unwrap();
     if autoplay.is_match(artifact) && sound.is_match(artifact) {
-        v.push(V_H("V28", "video autoplay with sound", ""));
+        v.push(v_h("V28", "video autoplay with sound", ""));
     }
 
     // V29: animated mesh-gradient on whole page
     let mesh = Regex::new(r"(?i)mesh-gradient|aurora.?blob").unwrap();
     if mesh.is_match(artifact) {
-        v.push(V_H("V29", "animated mesh-gradient on whole page", ""));
+        v.push(v_h("V29", "animated mesh-gradient on whole page", ""));
     }
 
     // V30: emoji glyph as feature-card icon
     let emoji = Regex::new(r#"(?i)class="[^"]*icon[^"]*"[^>]*>[✨🚀⚡🔥🎯✅]"#).unwrap();
     if let Some(m) = emoji.find(artifact) {
-        v.push(V_M("V30", "emoji glyph as feature-card icon", &m.as_str()));
+        v.push(v_m("V30", "emoji glyph as feature-card icon", m.as_str()));
     }
 
     // V31: Lottie library default
     let lottie = Regex::new(r"(?i)lottie|lottie-web|@lottiefiles").unwrap();
     if let Some(m) = lottie.find(artifact) {
-        v.push(V_M("V31", "default Lottie library", &m.as_str()));
+        v.push(v_m("V31", "default Lottie library", m.as_str()));
     }
 
     // ===== Layout (32–38) =====
@@ -463,56 +464,56 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // V32: token-scale migration
     let ts = Regex::new(r"(?i)@theme\s*\{|tokens--").unwrap();
     if kind == ArtifactKind::Html && !ts.is_match(artifact) {
-        v.push(V_L("V32", "no @theme or token block found", ""));
+        v.push(v_l("V32", "no @theme or token block found", ""));
     }
 
     // V33: too many muted properties
     let muted = Regex::new(r"(?i)muted|--muted").unwrap();
     let muted_count = muted.find_iter(artifact).count();
     if muted_count > 3 {
-        v.push(V_M("V33", "too many muted properties (over-coverage)", ""));
+        v.push(v_m("V33", "too many muted properties (over-coverage)", ""));
     }
 
     // V34: horizontal scroll
     let hscroll = Regex::new(r"(?i)overflow-x\s*:\s*scroll").unwrap();
     if let Some(m) = hscroll.find(artifact) {
-        v.push(V_H("V34", "horizontal scroll on body", &m.as_str()));
+        v.push(v_h("V34", "horizontal scroll on body", m.as_str()));
     }
 
     // V35: tailwind without purge
     let tailwind = Regex::new(r"(?i)tailwind\.css|tailwindcss").unwrap();
     if let Some(m) = tailwind.find(artifact) {
-        v.push(V_L(
+        v.push(v_l(
             "V35",
             "tailwind imported — verify purge / JIT config",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V36: animated hero while scrolling
     let heroscrl = Regex::new(r"(?i)hero.*scroll-timeline|@scroll-timeline").unwrap();
     if let Some(m) = heroscrl.find(artifact) {
-        v.push(V_M("V36", "hero animates on scroll", &m.as_str()));
+        v.push(v_m("V36", "hero animates on scroll", m.as_str()));
     }
 
     // V37: missing logical properties
     let logical =
         Regex::new(r"(?i)margin-left:|margin-right:|padding-left:|padding-right:").unwrap();
     if let Some(m) = logical.find(artifact) {
-        v.push(V_M(
+        v.push(v_m(
             "V37",
             "physical properties instead of logical (margin-left vs margin-inline-start)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V38: variable-misuse
     let no_var = Regex::new(r"(?i)color\s*:\s*#[0-9a-f]{3,6}\b").unwrap();
     if let Some(m) = no_var.find(artifact) {
-        v.push(V_M(
+        v.push(v_m(
             "V38",
             "raw hex color instead of design token",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
@@ -524,27 +525,23 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     )
     .unwrap();
     if let Some(m) = inv.find(artifact) {
-        v.push(V_H("V39", "invented metric without source", &m.as_str()));
+        v.push(v_h("V39", "invented metric without source", m.as_str()));
     }
 
     // V40: bare-number hero
     let bare = Regex::new(r"<h1[^>]*>\s*\d+[kKmMbB%]?\s*</h1>").unwrap();
     if let Some(m) = bare.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V40",
             "bare-number hero (digits only, no words)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
     // V41: stat claim without caveat
     let no_caveat = Regex::new(r"(?i)% up to|up to \d+%").unwrap();
     if let Some(m) = no_caveat.find(artifact) {
-        v.push(V_L(
-            "V41",
-            "stat claim — verify caveat present",
-            &m.as_str(),
-        ));
+        v.push(v_l("V41", "stat claim — verify caveat present", m.as_str()));
     }
 
     // ===== Honest copy (42–45) =====
@@ -554,10 +551,10 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // port emits Medium-severity warnings for the agent to review.
     let lorem = Regex::new(r"(?i)\blorem\s+ipsum\b").unwrap();
     if let Some(m) = lorem.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V45",
             "lorem ipsum placeholder (unused content)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
@@ -573,10 +570,10 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     )
     .unwrap();
     if let Some(m) = redrawn.find(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V47",
             "re-drawn UI chrome (fake browser/IDE)",
-            &m.as_str(),
+            m.as_str(),
         ));
     }
 
@@ -585,14 +582,14 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     // V48: mid-render token improvisation (raw hex / oklch outside :root)
     let raw = Regex::new(r"(?i)color\s*:\s*#[0-9a-f]{3,8}").unwrap();
     if let Some(m) = raw.find(artifact) {
-        v.push(V_M("V48", "raw token outside :root", &m.as_str()));
+        v.push(v_m("V48", "raw token outside :root", m.as_str()));
     }
 
     // ===== Responsive (49) =====
 
     let wordwrap = Regex::new(r"(?i)white-space\s*:\s*normal").unwrap();
     if kind == ArtifactKind::Html && !wordwrap.is_match(artifact) {
-        v.push(V_L(
+        v.push(v_l(
             "V49",
             "no white-space normal — check button labels don't wrap",
             "",
@@ -608,7 +605,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
         // Check if there's an image-bearing element
         let img = Regex::new(r"<img|<picture").unwrap();
         if img.is_match(artifact) {
-            v.push(V_H("V50", "1fr grid with image without minmax(0, 1fr)", ""));
+            v.push(v_h("V50", "1fr grid with image without minmax(0, 1fr)", ""));
         }
     }
 
@@ -616,7 +613,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let h1 = Regex::new(r"<h1[^>]*>").unwrap();
     let ow = Regex::new(r"(?i)overflow-wrap\s*:\s*anywhere").unwrap();
     if h1.is_match(artifact) && !ow.is_match(artifact) {
-        v.push(V_M(
+        v.push(v_m(
             "V51",
             "display head without overflow-wrap: anywhere",
             "",
@@ -627,7 +624,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let sh = Regex::new(r"\.section__head\s*\{").unwrap();
     let collapse = Regex::new(r"@media[^{]*max-width\s*:\s*\d+rem[^{]*\{\s*\[data-theme\][^{]*\.section__head[^{]*\{[^}]*grid-template-columns:\s*1fr").unwrap();
     if sh.is_match(artifact) && !collapse.is_match(artifact) {
-        v.push(V_L(
+        v.push(v_l(
             "V52",
             "section-head override without mobile collapse",
             "",
@@ -638,11 +635,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let radio_pos =
         Regex::new(r"(?i)position\s*:\s*absolute;\s*top\s*:\s*0[^}]*[\[\:]checked").unwrap();
     for cap in radio_pos.find_iter(artifact) {
-        v.push(V_H(
-            "V53",
-            "scroll-jumping radio tab pattern",
-            &cap.as_str(),
-        ));
+        v.push(v_h("V53", "scroll-jumping radio tab pattern", cap.as_str()));
     }
 
     // V54: eyebrow + heading on same horizontal row
@@ -653,7 +646,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     )
     .unwrap();
     if eyebrow.is_match(artifact) && multi_col.is_match(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V54",
             "eyebrow + heading on same horizontal row (must be vertical stack)",
             "",
@@ -664,7 +657,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let cap = Regex::new(r"(?i)text-transform\s*:\s*uppercase").unwrap();
     let tight = Regex::new(r"(?i)line-height\s*:\s*0\.[0-9]").unwrap();
     if cap.is_match(artifact) && tight.is_match(artifact) {
-        v.push(V_H(
+        v.push(v_h(
             "V55",
             "all-caps display with line-height < 1.0 (cap collision)",
             "",
@@ -675,7 +668,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     let sticky = Regex::new(r"position\s*:\s*sticky;\s*top\s*:\s*0").unwrap();
     let sticky_count = sticky.find_iter(artifact).count();
     if sticky_count > 1 {
-        v.push(V_H("V56", "two sticky top:0 elements (bleed)", ""));
+        v.push(v_h("V56", "two sticky top:0 elements (bleed)", ""));
     }
 
     // V57: studied DNA discarded for catalog
@@ -685,7 +678,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     )
     .unwrap();
     if study.is_match(artifact) && catalog.is_match(artifact) {
-        v.push(V_H("V57", "studied DNA discarded for catalog theme", ""));
+        v.push(v_h("V57", "studied DNA discarded for catalog theme", ""));
     }
 
     // V58: not a separate gate — the upstream lumps it under structure
@@ -693,7 +686,7 @@ fn run_gates(artifact: &str, kind: ArtifactKind) -> Vec<HallmarkViolation> {
     v
 }
 
-fn V_H(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
+fn v_h(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
     HallmarkViolation {
         gate: gate.into(),
         severity: HallmarkSeverity::High,
@@ -702,7 +695,7 @@ fn V_H(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
     }
 }
 
-fn V_M(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
+fn v_m(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
     HallmarkViolation {
         gate: gate.into(),
         severity: HallmarkSeverity::Medium,
@@ -711,7 +704,7 @@ fn V_M(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
     }
 }
 
-fn V_L(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
+fn v_l(gate: &str, desc: &str, evidence: &str) -> HallmarkViolation {
     HallmarkViolation {
         gate: gate.into(),
         severity: HallmarkSeverity::Low,

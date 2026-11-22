@@ -12,8 +12,8 @@ mod common;
 use std::time::Instant;
 
 use common::{
-    distinct_token_count, gen_intents, run_schedule, CreateOutcome, DriverState,
-    FakeProvider, FaultStep,
+    distinct_token_count, gen_intents, run_schedule, CreateOutcome, DriverState, FakeProvider,
+    FaultStep,
 };
 use taskbus_outbox::token::fnv1a_64;
 
@@ -39,9 +39,7 @@ fn naive_create(
 
 /// Run the naive driver over `schedules` and return duplicate-task
 /// counts per schedule.
-fn run_naive(
-    schedules: &[Vec<(FaultStep, usize, CreateOutcome)>],
-) -> (usize, usize, Vec<usize>) {
+fn run_naive(schedules: &[Vec<(FaultStep, usize, CreateOutcome)>]) -> (usize, usize, Vec<usize>) {
     let mut total_dups: usize = 0;
     let mut max_dups: usize = 0;
     let mut per: Vec<usize> = Vec::with_capacity(schedules.len());
@@ -85,9 +83,7 @@ fn run_naive(
 
 /// Run the OUTBOX driver over `schedules` and return duplicate-task
 /// counts per schedule.
-fn run_outbox(
-    schedules: &[Vec<(FaultStep, usize, CreateOutcome)>],
-) -> (usize, usize, Vec<usize>) {
+fn run_outbox(schedules: &[Vec<(FaultStep, usize, CreateOutcome)>]) -> (usize, usize, Vec<usize>) {
     let mut total_dups: usize = 0;
     let mut max_dups: usize = 0;
     let mut per: Vec<usize> = Vec::with_capacity(schedules.len());
@@ -138,7 +134,9 @@ fn build_1000() -> Vec<Vec<(FaultStep, usize, CreateOutcome)>> {
     let mut seed: u64 = 0x1234_5678_dead_beef;
     while i < 1000 {
         // Deterministic per-step pseudo-random: linear congruential.
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let steps: &[FaultStep] = &[
             FaultStep::Send,
             FaultStep::TimeoutBeforeAck,
@@ -154,7 +152,9 @@ fn build_1000() -> Vec<Vec<(FaultStep, usize, CreateOutcome)>> {
         let len: usize = ((seed >> 32) as usize % 4) + 1; // 1..=4
         let mut k: usize = 0;
         while k < len {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let s: FaultStep = steps[(seed >> 16) as usize % steps.len()];
             let o: CreateOutcome = outcomes[(seed >> 8) as usize % outcomes.len()];
             let intent_idx: usize = ((seed) as usize) % 2;

@@ -140,15 +140,27 @@ pub enum TaskState {
 impl TaskState {
     /// The `retry_at` value if `Pending`, otherwise `0`.
     pub fn retry_at(&self) -> u64 {
-        if let Self::Pending { retry_at } = self { *retry_at } else { 0 }
+        if let Self::Pending { retry_at } = self {
+            *retry_at
+        } else {
+            0
+        }
     }
     /// The `worker` if `Leased`, otherwise `""`.
     pub fn leased_worker(&self) -> &str {
-        if let Self::Leased { worker, .. } = self { worker.as_str() } else { "" }
+        if let Self::Leased { worker, .. } = self {
+            worker.as_str()
+        } else {
+            ""
+        }
     }
     /// The `deadline` if `Leased`, otherwise `0`.
     pub fn leased_deadline(&self) -> u64 {
-        if let Self::Leased { deadline, .. } = self { *deadline } else { 0 }
+        if let Self::Leased { deadline, .. } = self {
+            *deadline
+        } else {
+            0
+        }
     }
 }
 
@@ -341,14 +353,18 @@ impl State {
     #[doc(hidden)]
     pub fn force_fail(&mut self, task_id: u64, retry_at_tick: u64) -> bool {
         if let Some(entry) = self.tasks.get_mut(&task_id) {
-            if !matches!(entry.state, TaskState::Leased { .. }) { return false; }
+            if !matches!(entry.state, TaskState::Leased { .. }) {
+                return false;
+            }
             entry.failures = entry.failures.saturating_add(1);
             let next = entry.failures;
             entry.fence = 0;
             entry.state = if next >= self.max_failures {
                 TaskState::Dead
             } else {
-                TaskState::Pending { retry_at: retry_at_tick }
+                TaskState::Pending {
+                    retry_at: retry_at_tick,
+                }
             };
             true
         } else {
@@ -438,7 +454,11 @@ impl State {
                     enqueued_at_offset: task_id,
                 });
             }
-            Event::Claimed { task_id, ref worker, deadline_tick } => {
+            Event::Claimed {
+                task_id,
+                ref worker,
+                deadline_tick,
+            } => {
                 if let Some(entry) = self.tasks.get_mut(&task_id) {
                     match entry.state {
                         TaskState::Pending { retry_at } => {
@@ -458,7 +478,11 @@ impl State {
                     }
                 }
             }
-            Event::Heartbeat { task_id, fence, deadline_tick } => {
+            Event::Heartbeat {
+                task_id,
+                fence,
+                deadline_tick,
+            } => {
                 if let Some(entry) = self.tasks.get_mut(&task_id) {
                     if entry.fence_matches(fence) {
                         if let TaskState::Leased { deadline, .. } = &mut entry.state {
@@ -477,7 +501,11 @@ impl State {
                     }
                 }
             }
-            Event::Failed { task_id, fence, retry_at_tick } => {
+            Event::Failed {
+                task_id,
+                fence,
+                retry_at_tick,
+            } => {
                 if let Some(entry) = self.tasks.get_mut(&task_id) {
                     if entry.fence_matches(fence) {
                         entry.failures = entry.failures.saturating_add(1);
@@ -489,7 +517,9 @@ impl State {
                         entry.state = if next >= self.max_failures {
                             TaskState::Dead
                         } else {
-                            TaskState::Pending { retry_at: retry_at_tick }
+                            TaskState::Pending {
+                                retry_at: retry_at_tick,
+                            }
                         };
                     }
                 }
@@ -566,12 +596,22 @@ impl State {
 
     fn lease(&mut self, task_id: u64, worker: &str, now: u64) -> Option<Claim> {
         let deadline = now.saturating_add(DEFAULT_LEASE_TICKS);
-        self.apply(&Event::Claimed { task_id, worker: worker.to_owned(), deadline_tick: deadline });
+        self.apply(&Event::Claimed {
+            task_id,
+            worker: worker.to_owned(),
+            deadline_tick: deadline,
+        });
         let entry = self.tasks.get(&task_id)?;
         match &entry.state {
-            TaskState::Leased { worker: w, deadline: d } if w == worker && *d == deadline => {
-                Some(Claim { task_id, deadline, fence: entry.fence, worker: worker.to_owned() })
-            }
+            TaskState::Leased {
+                worker: w,
+                deadline: d,
+            } if w == worker && *d == deadline => Some(Claim {
+                task_id,
+                deadline,
+                fence: entry.fence,
+                worker: worker.to_owned(),
+            }),
             _ => None,
         }
     }
@@ -615,14 +655,20 @@ mod tests {
     fn fold_enqueue_then_done_round_trip() {
         let mut s = State::new();
         s.apply(&Event::Enqueued {
-            task_id: 0, target: "k".into(), payload_offset: 0, payload_len: 0,
+            task_id: 0,
+            target: "k".into(),
+            payload_offset: 0,
+            payload_len: 0,
         });
         s.apply(&Event::Tick { now: 1 });
         let c = s.claim("w", 1).expect("claim must succeed");
         assert_eq!(c.task_id, 0);
         assert_eq!(c.worker, "w");
         assert!(c.fence >= 1, "first lease gets a non-zero fence");
-        s.apply(&Event::Done { task_id: 0, fence: c.fence });
+        s.apply(&Event::Done {
+            task_id: 0,
+            fence: c.fence,
+        });
         assert_eq!(s.state_of(0), Some(&TaskState::Done));
         assert!(s.pending_ids().is_empty());
     }
@@ -631,10 +677,16 @@ mod tests {
     fn duplicate_enqueue_is_idempotent() {
         let mut s = State::new();
         s.apply(&Event::Enqueued {
-            task_id: 5, target: "k".into(), payload_offset: 5, payload_len: 5,
+            task_id: 5,
+            target: "k".into(),
+            payload_offset: 5,
+            payload_len: 5,
         });
         s.apply(&Event::Enqueued {
-            task_id: 5, target: "k".into(), payload_offset: 5, payload_len: 5,
+            task_id: 5,
+            target: "k".into(),
+            payload_offset: 5,
+            payload_len: 5,
         });
         assert_eq!(s.len(), 1, "duplicate Enqueued for the same id is a no-op");
     }
@@ -643,12 +695,17 @@ mod tests {
     fn stale_fence_heartbeat_is_dropped() {
         let mut s = State::new();
         s.apply(&Event::Enqueued {
-            task_id: 0, target: "k".into(), payload_offset: 0, payload_len: 0,
+            task_id: 0,
+            target: "k".into(),
+            payload_offset: 0,
+            payload_len: 0,
         });
         s.apply(&Event::Tick { now: 1 });
         let c = s.claim("w", 1).unwrap();
         s.apply(&Event::Heartbeat {
-            task_id: 0, fence: c.fence + 999, deadline_tick: c.deadline + 10,
+            task_id: 0,
+            fence: c.fence + 999,
+            deadline_tick: c.deadline + 10,
         });
         if let Some(TaskState::Leased { deadline, .. }) = s.state_of(0) {
             assert_eq!(*deadline, c.deadline);
@@ -661,12 +718,17 @@ mod tests {
     fn expiry_returns_lease_to_pending_and_bumps_fence() {
         let mut s = State::new();
         s.apply(&Event::Enqueued {
-            task_id: 0, target: "k".into(), payload_offset: 0, payload_len: 0,
+            task_id: 0,
+            target: "k".into(),
+            payload_offset: 0,
+            payload_len: 0,
         });
         s.apply(&Event::Tick { now: 1 });
         let c1 = s.claim("w", 1).unwrap();
         let old_fence = c1.fence;
-        let new_claim = s.claim("w2", c1.deadline + 1).expect("second claim after expiry");
+        let new_claim = s
+            .claim("w2", c1.deadline + 1)
+            .expect("second claim after expiry");
         assert_eq!(new_claim.task_id, 0);
         assert!(new_claim.fence > old_fence, "fence must bump after expiry");
         if let Some(TaskState::Leased { worker, .. }) = s.state_of(0) {
@@ -680,12 +742,18 @@ mod tests {
     fn done_with_stale_fence_is_dropped() {
         let mut s = State::new();
         s.apply(&Event::Enqueued {
-            task_id: 0, target: "k".into(), payload_offset: 0, payload_len: 0,
+            task_id: 0,
+            target: "k".into(),
+            payload_offset: 0,
+            payload_len: 0,
         });
         s.apply(&Event::Tick { now: 1 });
         let c = s.claim("w", 1).unwrap();
         let _ = s.claim("w2", c.deadline + 1).unwrap();
-        s.apply(&Event::Done { task_id: 0, fence: c.fence });
+        s.apply(&Event::Done {
+            task_id: 0,
+            fence: c.fence,
+        });
         if let Some(TaskState::Leased { worker, .. }) = s.state_of(0) {
             assert_eq!(worker, "w2");
         } else {
@@ -697,13 +765,20 @@ mod tests {
     fn max_failures_transitions_to_dead() {
         let mut s = State::new_with_max_failures(2);
         s.apply(&Event::Enqueued {
-            task_id: 0, target: "k".into(), payload_offset: 0, payload_len: 0,
+            task_id: 0,
+            target: "k".into(),
+            payload_offset: 0,
+            payload_len: 0,
         });
         for round in 0..2u64 {
             s.apply(&Event::Tick { now: round });
-            let c = s.claim("w", round).unwrap_or_else(|| panic!("round {round} claim"));
+            let c = s
+                .claim("w", round)
+                .unwrap_or_else(|| panic!("round {round} claim"));
             s.apply(&Event::Failed {
-                task_id: 0, fence: c.fence, retry_at_tick: round + 1,
+                task_id: 0,
+                fence: c.fence,
+                retry_at_tick: round + 1,
             });
         }
         assert_eq!(s.state_of(0), Some(&TaskState::Dead));

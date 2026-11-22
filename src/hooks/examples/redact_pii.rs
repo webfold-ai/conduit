@@ -98,8 +98,7 @@ fn looks_like_email(s: &str) -> bool {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
         }
         // Local-part char only — anything else fails the email shape.
-        let is_local = b.is_ascii_alphanumeric()
-            || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-');
+        let is_local = b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-');
         if !is_local {
             return false;
         }
@@ -161,7 +160,7 @@ fn looks_like_credit_card(s: &str) -> bool {
             return false;
         }
     }
-    digits >= 13 && digits <= 19 && !last_was_sep
+    (13..=19).contains(&digits) && !last_was_sep
 }
 
 /// The hook. Holds no state — `redact_in_place` is a pure walk.

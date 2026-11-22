@@ -10,8 +10,8 @@
 //!
 //! - [`adapter::hallmark`] — port of Nutlope/hallmark's 58-gate slop test
 //!   + 6-axis pre-emit critique into a Rust function
-//!   `check_hallmark(&str) -> Vec<HallmarkViolation>`. The 18 agents run
-//!   this at the publish step of every artifact.
+//!     `check_hallmark(&str) -> Vec<HallmarkViolation>`. The 18 agents run
+//!     this at the publish step of every artifact.
 //!
 //! - [`adapter::addyosmani`] — schema adapter for addyosmani/agent-skills +
 //!   .agents/ + .claude/ + .codex/ + .opencode/ + .gemini/ + plugin.json.

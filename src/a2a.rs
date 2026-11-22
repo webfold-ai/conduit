@@ -44,17 +44,14 @@
 //! `message/send` and get back the directory.
 
 use a2a_protocol_types::{
-    agent_card::{
-        AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill,
-    },
+    agent_card::{AgentCapabilities, AgentCard, AgentInterface, AgentProvider, AgentSkill},
     artifact::{Artifact, ArtifactId},
     error::ErrorCode,
-    events::StreamResponse,
     jsonrpc::{
-        JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcRequest, JsonRpcResponse,
-        JsonRpcSuccessResponse, JsonRpcVersion,
+        JsonRpcError, JsonRpcErrorResponse, JsonRpcId, JsonRpcResponse, JsonRpcSuccessResponse,
+        JsonRpcVersion,
     },
-    message::{Message, MessageId, MessageRole, Part},
+    message::{Message, MessageId, Part},
     task::{ContextId, Task, TaskId, TaskState, TaskStatus},
 };
 use serde::{Deserialize, Serialize};
@@ -190,9 +187,8 @@ fn base64_encode(data: &[u8]) -> String {
     // minimal std-only base64; the a2a-protocol-types FileContent uses a
     // string field for bytes (base64-encoded by spec). Ptyktos's transport
     // already uses base64; we use the same encoder for shape compatibility.
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut i = 0;
     while i + 3 <= data.len() {
         let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | (data[i + 2] as u32);
@@ -230,11 +226,7 @@ pub fn success_envelope<T: Serialize>(id: JsonRpcId, result: T) -> JsonRpcRespon
 }
 
 /// JSON-RPC 2.0 error envelope.
-pub fn error_envelope<T>(
-    id: JsonRpcId,
-    code: ErrorCode,
-    message: &str,
-) -> JsonRpcResponse<T> {
+pub fn error_envelope<T>(id: JsonRpcId, code: ErrorCode, message: &str) -> JsonRpcResponse<T> {
     JsonRpcResponse::Error(JsonRpcErrorResponse {
         jsonrpc: JsonRpcVersion,
         id,
@@ -287,14 +279,8 @@ pub fn agents_response(
         metadata: None,
     };
     let task = Task {
-        id: TaskId::new(format!(
-            "task-{}",
-            a2a_protocol_types::utc_now_iso8601()
-        )),
-        context_id: ContextId::new(format!(
-            "ctx-{}",
-            a2a_protocol_types::utc_now_iso8601()
-        )),
+        id: TaskId::new(format!("task-{}", a2a_protocol_types::utc_now_iso8601())),
+        context_id: ContextId::new(format!("ctx-{}", a2a_protocol_types::utc_now_iso8601())),
         status: TaskStatus {
             state: TaskState::Completed,
             message: Some(message),

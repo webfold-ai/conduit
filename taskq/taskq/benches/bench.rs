@@ -17,8 +17,8 @@
 //!
 //! Run via `cargo bench -p taskq --bench bench` (release mode).
 
-use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::time::Instant;
@@ -45,8 +45,16 @@ fn hcom_tasks_pending_baseline(events: &[BaselineEvent]) -> Vec<BaselineTask> {
     let mut tasks: Vec<BaselineTask> = events
         .iter()
         .filter_map(|e| match e {
-            BaselineEvent::Task { id, ts, target, msg } => Some(BaselineTask {
-                id: id.clone(), ts: *ts, target: target.clone(), msg: msg.clone(),
+            BaselineEvent::Task {
+                id,
+                ts,
+                target,
+                msg,
+            } => Some(BaselineTask {
+                id: id.clone(),
+                ts: *ts,
+                target: target.clone(),
+                msg: msg.clone(),
             }),
             _ => None,
         })
@@ -58,11 +66,21 @@ fn hcom_tasks_pending_baseline(events: &[BaselineEvent]) -> Vec<BaselineTask> {
 
 #[derive(Clone, Debug)]
 enum BaselineEvent {
-    Task { id: String, ts: u64, target: String, msg: String },
+    Task {
+        id: String,
+        ts: u64,
+        target: String,
+        msg: String,
+    },
     Done(String),
 }
 #[derive(Clone, Debug)]
-struct BaselineTask { id: String, ts: u64, target: String, msg: String }
+struct BaselineTask {
+    id: String,
+    ts: u64,
+    target: String,
+    msg: String,
+}
 
 /// Generate N synth events: a task + (some done). Returns events in
 /// the same shape as the old hcom kvlog produced.
@@ -73,7 +91,12 @@ fn synth_events_hcom(n: u64) -> Vec<BaselineEvent> {
         let id = format!("t{}-{:06}", ts, i);
         let target = "opencode".to_string();
         let msg = format!("task {}", i);
-        out.push(BaselineEvent::Task { id, ts, target, msg });
+        out.push(BaselineEvent::Task {
+            id,
+            ts,
+            target,
+            msg,
+        });
         // Half of them are already done.
         if i % 2 == 0 {
             out.push(BaselineEvent::Done(format!("t{}-{:06}", ts, i)));
@@ -99,7 +122,9 @@ fn synth_events_taskq(n: u64, dir: &Path) -> std::io::Result<TaskQueue> {
 // ─── Bench helpers ─────────────────────────────────────────────────────────
 
 fn mean(xs: &[u128]) -> f64 {
-    if xs.is_empty() { return 0.0; }
+    if xs.is_empty() {
+        return 0.0;
+    }
     let sum: u128 = xs.iter().sum();
     sum as f64 / xs.len() as f64
 }
@@ -109,18 +134,24 @@ fn spread(xs: &[u128]) -> (u128, u128) {
     let mut min = u128::MAX;
     let mut max = 0u128;
     for &x in xs {
-        if x < min { min = x; }
-        if x > max { max = x; }
+        if x < min {
+            min = x;
+        }
+        if x > max {
+            max = x;
+        }
     }
     (min, max)
 }
 
 fn run_n<F: FnMut() -> R, R>(mut f: F, n: usize) -> Vec<u128> {
-    (0..n).map(|_| {
-        let start = Instant::now();
-        f();
-        start.elapsed().as_nanos()
-    }).collect()
+    (0..n)
+        .map(|_| {
+            let start = Instant::now();
+            f();
+            start.elapsed().as_nanos()
+        })
+        .collect()
 }
 
 // ─── Bench 1: pending-scan latency ─────────────────────────────────────────
@@ -128,9 +159,12 @@ fn run_n<F: FnMut() -> R, R>(mut f: F, n: usize) -> Vec<u128> {
 /// Old baseline: rebuild tasks list from a whole-ledger replay.
 fn bench_old_pending_scan(n: u64) -> (Vec<u128>, usize) {
     let events = synth_events_hcom(n);
-    let samples = run_n(|| {
-        let _t = hcom_tasks_pending_baseline(&events);
-    }, 3);
+    let samples = run_n(
+        || {
+            let _t = hcom_tasks_pending_baseline(&events);
+        },
+        3,
+    );
     let _size = hcom_tasks_pending_baseline(&events).len();
     (samples, _size)
 }
@@ -141,10 +175,13 @@ fn bench_new_pending_scan(n: u64) -> (Vec<u128>, usize) {
     let dir = TempDir::new().unwrap();
     let tq = synth_events_taskq(n, dir.path()).expect("synth");
     let state = tq.state();
-    let samples = run_n(|| {
-        let ids = state.pending_ids();
-        let _n = ids.len();
-    }, 3);
+    let samples = run_n(
+        || {
+            let ids = state.pending_ids();
+            let _n = ids.len();
+        },
+        3,
+    );
     let _size = state.pending_ids().len();
     drop(tq);
     (samples, _size)
@@ -190,19 +227,31 @@ fn bench_old_duplicate_claim(n: u64) -> u64 {
         }
     }
     // Two pollers.
-    let mut p1 = OldPoller { events: events_pending.clone(), inflight: HashSet::new() };
-    let mut p2 = OldPoller { events: events_pending, inflight: HashSet::new() };
+    let mut p1 = OldPoller {
+        events: events_pending.clone(),
+        inflight: HashSet::new(),
+    };
+    let mut p2 = OldPoller {
+        events: events_pending,
+        inflight: HashSet::new(),
+    };
     let mut duplicated = 0u64;
     let mut picked_by_p1 = HashSet::new();
     let mut picked_by_p2 = HashSet::new();
     for _ in 0..(n as usize * 2) {
         let t1 = p1.poll();
         let t2 = p2.poll();
-        for t in &t1 { picked_by_p1.insert(t.id.clone()); }
-        for t in &t2 { picked_by_p2.insert(t.id.clone()); }
+        for t in &t1 {
+            picked_by_p1.insert(t.id.clone());
+        }
+        for t in &t2 {
+            picked_by_p2.insert(t.id.clone());
+        }
     }
     for t in &picked_by_p1 {
-        if picked_by_p2.contains(t) { duplicated += 1; }
+        if picked_by_p2.contains(t) {
+            duplicated += 1;
+        }
     }
     duplicated
 }
@@ -230,7 +279,9 @@ fn bench_new_duplicate_claim(n: u64) -> u64 {
     }
     let mut dup = 0u64;
     for t in &picked_a {
-        if picked_b.contains(t) { dup += 1; }
+        if picked_b.contains(t) {
+            dup += 1;
+        }
     }
     dup
 }
