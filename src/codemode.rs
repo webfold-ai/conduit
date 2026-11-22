@@ -142,12 +142,13 @@ impl CodeModeEngine {
         max_length: Option<usize>,
     ) -> Result<serde_json::Value, CodeModeError> {
         let max_len = max_length.unwrap_or(DEFAULT_MAX_LENGTH);
-        let catalog_json_str = serde_json::to_string(&catalog_tools_json(
-            &self.catalog,
-            &self.upstream_names,
-        ))
-        .map_err(|e| CodeModeError::Json(e.to_string()))?;
-        let code = transpile_agent_code(code, &type_declarations(&self.catalog, &self.upstream_names))?;
+        let catalog_json_str =
+            serde_json::to_string(&catalog_tools_json(&self.catalog, &self.upstream_names))
+                .map_err(|e| CodeModeError::Json(e.to_string()))?;
+        let code = transpile_agent_code(
+            code,
+            &type_declarations(&self.catalog, &self.upstream_names),
+        )?;
 
         let result = async_with!(self.ctx => |ctx| {
             let tools_val: Value = ctx.json_parse(catalog_json_str)
@@ -172,7 +173,8 @@ impl CodeModeEngine {
         })
         .await?;
 
-        let text = serde_json::to_string_pretty(&result).map_err(|e| CodeModeError::Json(e.to_string()))?;
+        let text = serde_json::to_string_pretty(&result)
+            .map_err(|e| CodeModeError::Json(e.to_string()))?;
         let truncated = truncate_response(text, max_len);
         Ok(serde_json::from_str(&truncated).unwrap_or(serde_json::Value::String(truncated)))
     }
@@ -187,7 +189,10 @@ impl CodeModeEngine {
         let max_len = max_length.unwrap_or(DEFAULT_MAX_LENGTH);
         let upstreams = self.upstreams.clone();
         let catalog = self.catalog.clone();
-        let code = transpile_agent_code(code, &type_declarations(&self.catalog, &self.upstream_names))?;
+        let code = transpile_agent_code(
+            code,
+            &type_declarations(&self.catalog, &self.upstream_names),
+        )?;
 
         let result = async_with!(self.ctx => |ctx| {
             let call_tool_fn = Function::new(
@@ -246,7 +251,8 @@ impl CodeModeEngine {
         })
         .await?;
 
-        let text = serde_json::to_string_pretty(&result).map_err(|e| CodeModeError::Json(e.to_string()))?;
+        let text = serde_json::to_string_pretty(&result)
+            .map_err(|e| CodeModeError::Json(e.to_string()))?;
         let truncated = truncate_response(text, max_len);
         Ok(serde_json::from_str(&truncated).unwrap_or(serde_json::Value::String(truncated)))
     }
@@ -333,7 +339,9 @@ fn ts_to_js(source: &str) -> Result<String, String> {
     }
     let mut program = parser_ret.program;
 
-    let semantic_ret = SemanticBuilder::new().with_excess_capacity(2.0).build(&program);
+    let semantic_ret = SemanticBuilder::new()
+        .with_excess_capacity(2.0)
+        .build(&program);
     if !semantic_ret.errors.is_empty() {
         let msgs: Vec<String> = semantic_ret.errors.iter().map(|e| format!("{e}")).collect();
         return Err(format!("semantic error: {}", msgs.join("; ")));
@@ -341,9 +349,14 @@ fn ts_to_js(source: &str) -> Result<String, String> {
     let scoping = semantic_ret.semantic.into_scoping();
 
     let options = TransformOptions::default();
-    let transform_ret = Transformer::new(&allocator, path, &options).build_with_scoping(scoping, &mut program);
+    let transform_ret =
+        Transformer::new(&allocator, path, &options).build_with_scoping(scoping, &mut program);
     if !transform_ret.errors.is_empty() {
-        let msgs: Vec<String> = transform_ret.errors.iter().map(|e| format!("{e}")).collect();
+        let msgs: Vec<String> = transform_ret
+            .errors
+            .iter()
+            .map(|e| format!("{e}"))
+            .collect();
         return Err(format!("transform error: {}", msgs.join("; ")));
     }
 
@@ -371,7 +384,8 @@ fn catalog_tools_json(catalog: &[CatalogEntry], upstream_names: &[String]) -> se
 /// blocks from each server's JSON-Schema tool definitions, so agent code
 /// gets typed autocomplete in `execute()`.
 fn type_declarations(catalog: &[CatalogEntry], upstream_names: &[String]) -> String {
-    let mut servers: std::collections::BTreeMap<&str, Vec<&CatalogEntry>> = std::collections::BTreeMap::new();
+    let mut servers: std::collections::BTreeMap<&str, Vec<&CatalogEntry>> =
+        std::collections::BTreeMap::new();
     for entry in catalog {
         let server = upstream_names
             .get(entry.upstream_idx)
@@ -392,14 +406,24 @@ fn type_declarations(catalog: &[CatalogEntry], upstream_names: &[String]) -> Str
         out.push_str(&format!("declare const {js_name}: {{\n"));
         for entry in tools {
             let params_type = schema_to_ts_params(&entry.tool.input_schema);
-            let desc = entry.tool.description.replace('\n', " ").replace("*/", "* /");
+            let desc = entry
+                .tool
+                .description
+                .replace('\n', " ")
+                .replace("*/", "* /");
             if !desc.is_empty() {
                 out.push_str(&format!("  /** {desc} */\n"));
             }
             let name_str = if is_valid_js_ident(&entry.tool.name) {
-                format!("{name}(params: {{ {params_type} }}): Promise<any>;", name = entry.tool.name)
+                format!(
+                    "{name}(params: {{ {params_type} }}): Promise<any>;",
+                    name = entry.tool.name
+                )
             } else {
-                format!("\"{name}\"(params: {{ {params_type} }}): Promise<any>;", name = entry.tool.name)
+                format!(
+                    "\"{name}\"(params: {{ {params_type} }}): Promise<any>;",
+                    name = entry.tool.name
+                )
             };
             out.push_str(&format!("  {name_str}\n"));
         }
@@ -425,7 +449,11 @@ fn schema_to_ts_params(schema: &serde_json::Value) -> String {
     let mut params = Vec::new();
     for (name, prop) in properties {
         let ts_type = json_type_to_ts(prop);
-        let optional = if required.contains(&name.as_str()) { "" } else { "?" };
+        let optional = if required.contains(&name.as_str()) {
+            ""
+        } else {
+            "?"
+        };
         let name_str = if is_valid_js_ident(name) {
             format!("{name}{optional}")
         } else {
@@ -508,7 +536,12 @@ mod tests {
     use super::*;
     use crate::client::McpTool;
 
-    fn make_entry(server_idx: usize, name: &str, desc: &str, schema: serde_json::Value) -> CatalogEntry {
+    fn make_entry(
+        server_idx: usize,
+        name: &str,
+        desc: &str,
+        schema: serde_json::Value,
+    ) -> CatalogEntry {
         CatalogEntry {
             prefixed_name: prefixed_name(&server_idx.to_string(), name),
             upstream_idx: server_idx,
@@ -565,17 +598,15 @@ mod tests {
 
     #[test]
     fn type_declarations_transpile_roundtrip() {
-        let catalog = vec![
-            make_entry(
-                0,
-                "take_screenshot",
-                "Capture screenshot",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": { "format": {"type": "string", "enum": ["png", "jpeg"]} }
-                }),
-            ),
-        ];
+        let catalog = vec![make_entry(
+            0,
+            "take_screenshot",
+            "Capture screenshot",
+            serde_json::json!({
+                "type": "object",
+                "properties": { "format": {"type": "string", "enum": ["png", "jpeg"]} }
+            }),
+        )];
         let names = vec!["chrome-devtools".to_string()];
         let type_decls = type_declarations(&catalog, &names);
 

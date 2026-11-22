@@ -192,8 +192,18 @@ mod tests {
     fn fixture() -> Vec<HttpTool> {
         vec![
             tool("semrush.keyword_volume", "semrush", "keyword_volume", 6_000),
-            tool("dataforseo.keyword_volume", "dataforseo", "keyword_volume", 2_000),
-            tool("serpstat.keyword_volume", "serpstat", "keyword_volume", 4_000),
+            tool(
+                "dataforseo.keyword_volume",
+                "dataforseo",
+                "keyword_volume",
+                2_000,
+            ),
+            tool(
+                "serpstat.keyword_volume",
+                "serpstat",
+                "keyword_volume",
+                4_000,
+            ),
             tool("hunter.email_lookup", "hunter", "email_lookup", 4_000),
         ]
     }
@@ -230,14 +240,18 @@ mod tests {
         let visible_to_b = offers_for_capability(&tools, "keyword_volume", Some("tenant-b"));
         assert_eq!(visible_to_a.len(), 3);
         assert_eq!(visible_to_b.len(), 2);
-        assert!(!visible_to_b.iter().any(|o| o.tool_id == "semrush.keyword_volume"));
+        assert!(!visible_to_b
+            .iter()
+            .any(|o| o.tool_id == "semrush.keyword_volume"));
     }
 
     #[test]
     fn unconfigured_route_fails_closed_not_silently() {
         let tools = fixture();
         let table = RouteTable::new();
-        let err = table.resolve("conduit.keyword_volume", &tools, None).unwrap_err();
+        let err = table
+            .resolve("conduit.keyword_volume", &tools, None)
+            .unwrap_err();
         assert_eq!(
             err,
             RouteError::NotConfigured("conduit.keyword_volume".to_string())

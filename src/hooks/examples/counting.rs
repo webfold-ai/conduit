@@ -149,9 +149,7 @@ impl Counters {
                 count: cell.load(Ordering::SeqCst),
             })
             .collect();
-        out.sort_by(|a, b| {
-            a.point.cmp(&b.point).then(a.phase.cmp(&b.phase))
-        });
+        out.sort_by(|a, b| a.point.cmp(&b.point).then(a.phase.cmp(&b.phase)));
         out
     }
 

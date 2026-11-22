@@ -40,7 +40,10 @@ async fn run_body(
     task_id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     provider
-        .add_comment(task_id, "pi agent progress note: started work, ~15m elapsed")
+        .add_comment(
+            task_id,
+            "pi agent progress note: started work, ~15m elapsed",
+        )
         .await?;
     println!("comment posted");
 

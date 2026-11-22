@@ -12,9 +12,9 @@
 //! process with its own root and `SYNDESI_ARTIFACT_URL`; clients do not need
 //! a second artifact implementation.
 
-use kleis::kvlog::Kvlog;
 use chrono::Utc;
 use hashtrinity::crypto::{blake3, sha256};
+use kleis::kvlog::Kvlog;
 use serde::{Deserialize, Serialize};
 
 use serde_json::{json, Value};
@@ -249,10 +249,13 @@ fn list_refs_with_prefix(meta: &Kvlog, prefix: &str) -> Vec<String> {
 
 /// Delete a kvlog key (equivalent to `Lorelake::delete_ref`).
 fn delete_ref(meta: &mut Kvlog, reference: &str) -> Result<(), String> {
-    let key = if reference.starts_with("ref:") { reference.to_string() } else { format!("ref:{}", reference) };
+    let key = if reference.starts_with("ref:") {
+        reference.to_string()
+    } else {
+        format!("ref:{}", reference)
+    };
     meta.del(&key).map_err(|e| format!("del {reference}: {e}"))
 }
-
 
 fn base_url() -> String {
     std::env::var("SYNDESI_ARTIFACT_URL")
@@ -266,23 +269,33 @@ fn principal() -> String {
 }
 
 fn json_ref(meta: &Kvlog, blobs: &Kvlog, reference: &str) -> Option<Value> {
-    let key = if reference.starts_with("ref:") { reference.to_string() } else { format!("ref:{}", reference) };
+    let key = if reference.starts_with("ref:") {
+        reference.to_string()
+    } else {
+        format!("ref:{}", reference)
+    };
     let json = meta.get(&key)?;
-    let parsed: Value = serde_json::from_str(json).ok()?;
     let parsed: Value = serde_json::from_str(json).ok()?;
     let sha256 = parsed.get("sha256")?.as_str()?;
     let blob_key = format!("blob:{}", sha256);
     let b64 = blobs.get(&blob_key);
     let b64 = b64?;
-    let bytes = base64_decode(&b64)?;
+    let bytes = base64_decode(b64)?;
     serde_json::from_slice(&bytes).ok()
 }
 
-fn put_json(meta: &mut Kvlog, blobs: &mut Kvlog, reference: &str, value: &impl Serialize) -> Result<(), String> {
+fn put_json(
+    meta: &mut Kvlog,
+    blobs: &mut Kvlog,
+    reference: &str,
+    value: &impl Serialize,
+) -> Result<(), String> {
     let bytes =
         serde_json::to_vec(value).map_err(|error| format!("serialize {reference}: {error}"))?;
     let sha256 = sha256_hex(&bytes);
-    blobs.set(&format!("blob:{}", sha256), &base64_encode(&bytes)).map_err(|e| format!("blob write: {e}"))?;
+    blobs
+        .set(&format!("blob:{}", sha256), &base64_encode(&bytes))
+        .map_err(|e| format!("blob write: {e}"))?;
     let now = now();
     let entry = json!({
         "sha256": sha256,
@@ -293,10 +306,10 @@ fn put_json(meta: &mut Kvlog, blobs: &mut Kvlog, reference: &str, value: &impl S
             "sha256": sha256,
         }]
     });
-    meta.set(&format!("ref:{}", reference), &entry.to_string()).map_err(|e| format!("meta write: {e}"))?;
+    meta.set(&format!("ref:{}", reference), &entry.to_string())
+        .map_err(|e| format!("meta write: {e}"))?;
     Ok(())
 }
-
 
 fn base64_encode(bytes: &[u8]) -> String {
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -307,8 +320,16 @@ fn base64_encode(bytes: &[u8]) -> String {
         let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
         out.push(alphabet[(b0 >> 2) as usize] as char);
         out.push(alphabet[((b0 & 0x03) << 4 | b1 >> 4) as usize] as char);
-        out.push(if chunk.len() > 1 { alphabet[((b1 & 0x0F) << 2 | b2 >> 6) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { alphabet[(b2 & 0x3F) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            alphabet[((b1 & 0x0F) << 2 | b2 >> 6) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            alphabet[(b2 & 0x3F) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -323,14 +344,20 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let bytes = s.as_bytes();
     for chunk in bytes.chunks(4) {
-        if chunk.is_empty() { break; }
+        if chunk.is_empty() {
+            break;
+        }
         let mut vals = [0u8; 4];
         let mut valid = chunk.len();
         for i in 0..chunk.len() {
             vals[i] = lookup[chunk[i] as usize];
-            if vals[i] == 255 { valid -= 1; }
+            if vals[i] == 255 {
+                valid -= 1;
+            }
         }
-        if valid == 0 { continue; }
+        if valid == 0 {
+            continue;
+        }
         let b0 = (vals[0] << 2) | (vals[1] >> 4);
         out.push(b0);
         // chunk.len()==2 -> 1 byte (was producing 2 before, the bug)
@@ -392,7 +419,12 @@ fn ensure_default_project(store: &mut ArtifactStore) -> Result<Project, String> 
         created_at: timestamp.clone(),
         updated_at: timestamp,
     };
-    put_json(&mut store.meta, &mut store.blobs, &project_ref(&project.id), &project)?;
+    put_json(
+        &mut store.meta,
+        &mut store.blobs,
+        &project_ref(&project.id),
+        &project,
+    )?;
     persist(store)?;
     Ok(project)
 }
@@ -517,7 +549,12 @@ pub fn project_create_json(args: &str) -> Result<String, String> {
             created_at: now(),
             updated_at: now(),
         };
-        put_json(&mut store.meta, &mut store.blobs, &project_ref(&project.id), &project)?;
+        put_json(
+            &mut store.meta,
+            &mut store.blobs,
+            &project_ref(&project.id),
+            &project,
+        )?;
         persist(store)?;
         Ok(json!({"project": project}).to_string())
     })
@@ -549,7 +586,12 @@ pub fn project_mutation_json(name: &str, args: &str) -> Result<String, String> {
             _ => return Err(format!("unsupported project operation: {name}")),
         }
         project.updated_at = now();
-        put_json(&mut store.meta, &mut store.blobs, &project_ref(id), &project)?;
+        put_json(
+            &mut store.meta,
+            &mut store.blobs,
+            &project_ref(id),
+            &project,
+        )?;
         persist(store)?;
         Ok(json!({"project": project}).to_string())
     })
@@ -756,9 +798,11 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
         .unwrap_or(&upload_name)
         .to_string();
     let result = with_store(|store| {
-        if let Some(previous) =
-            json_ref(&store.meta, &store.blobs, &format!("artifact/idempotency/{idempotency}"))
-        {
+        if let Some(previous) = json_ref(
+            &store.meta,
+            &store.blobs,
+            &format!("artifact/idempotency/{idempotency}"),
+        ) {
             return Ok(previous.to_string());
         }
         let upload = store
@@ -866,12 +910,21 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
         artifact.current_version_id = version_id.clone();
         artifact.updated_at = timestamp;
         artifact.versions.push(version.clone());
-        put_json(&mut store.meta, &mut store.blobs, &artifact_ref(&artifact.id), &artifact)?;
+        put_json(
+            &mut store.meta,
+            &mut store.blobs,
+            &artifact_ref(&artifact.id),
+            &artifact,
+        )?;
         // Optional git checkpoint (see `set_checkpoint_hook`). Fails gracefully:
         // a failing hook (e.g. not in a git repo) just logs to stderr, never
         // breaks the commit.
         if let Some(hook) = CHECKPOINT_HOOK.get() {
-            if let Err(e) = hook(&store.root, &format!("artifact/{}", artifact.id), &[artifact.id.clone()]) {
+            if let Err(e) = hook(
+                &store.root,
+                &format!("artifact/{}", artifact.id),
+                &[artifact.id.clone()],
+            ) {
                 eprintln!("artifact: checkpoint hook failed (non-fatal): {e}");
             }
         }
@@ -888,7 +941,10 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
                 sha256: version.manifest_digest.clone(),
                 bytes: version.files.iter().map(|f| f.size).sum(),
                 author: principal(),
-                session_id: value.get("sessionId").and_then(Value::as_str).map(String::from),
+                session_id: value
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .map(String::from),
             },
         );
         eprintln!("artifact: emitting evidence for {}", artifact.id);
@@ -905,7 +961,8 @@ fn commit_upload_inner(args: &str, upload_override: Option<&str>) -> Result<Stri
             "replayed": false,
         });
         put_json(
-            &mut store.meta, &mut store.blobs,
+            &mut store.meta,
+            &mut store.blobs,
             &format!("artifact/idempotency/{idempotency}"),
             &result,
         )?;
@@ -932,9 +989,7 @@ pub fn commit_upload_http(upload: &str, args: &str) -> Result<String, String> {
 
 fn find_artifact(store: &ArtifactStore, artifact_id: &str) -> Result<Artifact, String> {
     let v = json_ref(&store.meta, &store.blobs, &artifact_ref(artifact_id));
-    artifact_from_value(
-        v.ok_or_else(|| format!("unknown artifact: {artifact_id}"))?,
-    )
+    artifact_from_value(v.ok_or_else(|| format!("unknown artifact: {artifact_id}"))?)
 }
 
 pub fn artifact_list_json(args: &str) -> Result<String, String> {
@@ -944,13 +999,13 @@ pub fn artifact_list_json(args: &str) -> Result<String, String> {
         let mut artifacts = Vec::new();
         for reference in list_refs_with_prefix(&store.meta, "") {
             if let Some(rest) = reference.strip_prefix("ref:") {
-            if let Some(id) = rest.strip_prefix("artifact/meta/") {
-                if let Ok(artifact) = find_artifact(store, id) {
-                    if project.is_none_or(|wanted| wanted == artifact.project_id) {
-                        artifacts.push(artifact_json(&artifact));
+                if let Some(id) = rest.strip_prefix("artifact/meta/") {
+                    if let Ok(artifact) = find_artifact(store, id) {
+                        if project.is_none_or(|wanted| wanted == artifact.project_id) {
+                            artifacts.push(artifact_json(&artifact));
+                        }
                     }
                 }
-            }
             }
         }
         Ok(json!({"artifacts": artifacts}).to_string())
@@ -1103,7 +1158,8 @@ pub fn artifact_management_json(name: &str, args: &str) -> Result<String, String
         }
         artifact.updated_at = now();
         put_json(
-            &mut store.meta, &mut store.blobs,
+            &mut store.meta,
+            &mut store.blobs,
             &artifact_ref(artifact.id.as_str()),
             &artifact,
         )?;
@@ -1124,16 +1180,17 @@ pub fn comment_json(name: &str, args: &str) -> Result<String, String> {
             let mut threads = Vec::new();
             for reference in list_refs_with_prefix(&store.meta, "") {
                 if let Some(rest) = reference.strip_prefix("ref:") {
-                if let Some(id) = rest.strip_prefix("artifact/comment/") {
-                    if let Ok(thread) = comment_from_value(
-                        json_ref(&store.meta, &store.blobs, &comment_ref(id)).unwrap_or(Value::Null),
-                    ) {
-                        if thread.artifact_id == artifact_id
-                            && version_id.is_none_or(|wanted| thread.version_id == wanted)
-                        {
-                            threads.push(thread);
+                    if let Some(id) = rest.strip_prefix("artifact/comment/") {
+                        if let Ok(thread) = comment_from_value(
+                            json_ref(&store.meta, &store.blobs, &comment_ref(id))
+                                .unwrap_or(Value::Null),
+                        ) {
+                            if thread.artifact_id == artifact_id
+                                && version_id.is_none_or(|wanted| thread.version_id == wanted)
+                            {
+                                threads.push(thread);
+                            }
                         }
-                    }
                     }
                 }
             }
@@ -1185,7 +1242,12 @@ pub fn comment_json(name: &str, args: &str) -> Result<String, String> {
                 created_at: now(),
                 replies: Vec::new(),
             };
-            put_json(&mut store.meta, &mut store.blobs, &comment_ref(&thread_id), &thread)?;
+            put_json(
+                &mut store.meta,
+                &mut store.blobs,
+                &comment_ref(&thread_id),
+                &thread,
+            )?;
             persist(store)?;
             Ok(json!({"thread": thread, "replayed": false}).to_string())
         }
@@ -1213,7 +1275,12 @@ pub fn comment_json(name: &str, args: &str) -> Result<String, String> {
                 created_at: now(),
             };
             thread.replies.push(reply);
-            put_json(&mut store.meta, &mut store.blobs, &comment_ref(thread_id), &thread)?;
+            put_json(
+                &mut store.meta,
+                &mut store.blobs,
+                &comment_ref(thread_id),
+                &thread,
+            )?;
             persist(store)?;
             Ok(json!({"thread": thread, "replayed": false}).to_string())
         }
@@ -1230,7 +1297,12 @@ pub fn comment_json(name: &str, args: &str) -> Result<String, String> {
                 .get("resolved")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            put_json(&mut store.meta, &mut store.blobs, &comment_ref(thread_id), &thread)?;
+            put_json(
+                &mut store.meta,
+                &mut store.blobs,
+                &comment_ref(thread_id),
+                &thread,
+            )?;
             persist(store)?;
             Ok(json!({"thread": thread}).to_string())
         }
@@ -1254,7 +1326,12 @@ pub fn comment_json(name: &str, args: &str) -> Result<String, String> {
             if let Some(anchor) = value.get("anchor") {
                 thread.anchor = Some(anchor.clone());
             }
-            put_json(&mut store.meta, &mut store.blobs, &comment_ref(thread_id), &thread)?;
+            put_json(
+                &mut store.meta,
+                &mut store.blobs,
+                &comment_ref(thread_id),
+                &thread,
+            )?;
             persist(store)?;
             Ok(json!({"thread": thread}).to_string())
         }
@@ -1489,10 +1566,10 @@ mod tests {
 
             let calls = HOOK_CALLS.lock().unwrap_or_else(|e| e.into_inner());
             assert!(
-                calls
-                    .iter()
-                    .any(|(label, asserted)| label == &format!("artifact/{artifact_id}")
-                        && asserted == &[artifact_id.clone()]),
+                calls.iter().any(
+                    |(label, asserted)| label == &format!("artifact/{artifact_id}")
+                        && asserted == std::slice::from_ref(&artifact_id)
+                ),
                 "hook not called for {artifact_id}: {calls:?}"
             );
             drop(calls);

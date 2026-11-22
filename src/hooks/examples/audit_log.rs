@@ -109,9 +109,8 @@ impl AuditLog {
             "ts_unix_ms": ctx.ts_unix_ms,
             "payload": &ctx.payload,
         });
-        let s = serde_json::to_string(&line).map_err(|e| {
-            HookError::new("audit_log", format!("serialise record: {}", e))
-        })?;
+        let s = serde_json::to_string(&line)
+            .map_err(|e| HookError::new("audit_log", format!("serialise record: {}", e)))?;
         let line = format!("{}\n", s);
 
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());

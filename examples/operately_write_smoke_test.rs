@@ -45,7 +45,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let created = provider
         .create(&project_id, &title, None, "2026-10-15")
         .await?;
-    println!("created: {} (status: {:?})", created.id, created.status_label);
+    println!(
+        "created: {} (status: {:?})",
+        created.id, created.status_label
+    );
 
     // Does it actually land in the target project? tasks.create's own input
     // has no project_id field, so this is the open question this test exists
@@ -64,9 +67,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(id) if id == project_id => {
             println!("confirmed: task's own `project` field resolves to {project_id}");
         }
-        Some(other) => println!(
-            "WARNING: task landed under project {other}, not the requested {project_id}"
-        ),
+        Some(other) => {
+            println!("WARNING: task landed under project {other}, not the requested {project_id}")
+        }
         None => println!(
             "WARNING: task's `project` field is null — it was created unfiled, not attached \
              to {project_id}. create() needs a real fix, not just this test."
