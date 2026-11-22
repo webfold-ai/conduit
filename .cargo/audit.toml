@@ -17,6 +17,20 @@ ignore = [
     # transitive and unavoidable at our layer. Re-evaluate when tokenizers
     # moves to `pastey` (the maintained drop-in fork).
     "RUSTSEC-2024-0436",
+    # RUSTSEC-2023-0071 (rsa 0.9.10, Marvin timing side channel in PKCS#1 v1.5 decryption). Added 2026-11-22.
+    # No patched release exists (patched = none; the 0.10 line is pre-release only). rsa is reached only through
+    # zen-engine -> reqsign -> reqsign-azure-storage / reqsign-core (Azure Blob request signing inside the GoRules
+    # decision-table loader). conduit never configures an Azure storage loader and its sources contain no azure,
+    # reqsign or rsa reference (grep of *.rs returns nothing), and signing uses the private key locally, not
+    # attacker-driven RSA decryption. Removal: rsa publishes a fixed stable release, or zen-engine drops reqsign.
+    "RUSTSEC-2023-0071",
+    # Added 2026-11-22: informational "unmaintained" advisories with no patched version, all reached through
+    # the zen-engine / telos-policy dependency chain (chrono, chrono-tz, humantime, smartstring). Removal:
+    # zen-engine drops or replaces them (jiff/time, std Duration formatting, String).
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
+    "RUSTSEC-2026-0542",
+    "RUSTSEC-2026-0249",
 ]
 
 # Database source: the official RustSec advisory database.
@@ -25,8 +39,6 @@ ignore = [
 # GitHub. Without it, libgit2 fails to authenticate to gitlab.tas.twn.network
 # (the private mirror we use for some substrate crates) and the audit step
 # fails with "authentication required" instead of producing a result.
-database.source = "https://github.com/rustsec/advisory-db.git"
-database.fetch_delay = "time::duration::hours=12"
 
 # The `informational_warnings` setting means `cargo audit` exits 0 even if
 # unmaintained warnings are present (those are not vulnerabilities, just
@@ -37,4 +49,3 @@ informational_warnings = ["unmaintained", "notice"]
 # known-vulnerable-but-accepted-risk advisories. caretakers records these
 # in the dependency graph and surfaces them in the supply-chain evidence
 # stream.
-dataflow = ["light"]
