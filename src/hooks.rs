@@ -165,7 +165,7 @@ pub trait Hook: Send + Sync {
 ///
 /// The default sink is `Jsonl`. `Lorelake` is a placeholder for the
 /// `hcom` bus future (see `conduit/src/hcom.rs` — currently disabled for
-/// sangdb API-drift reasons unrelated to this module). `BlackHole`
+/// iotadb API-drift reasons unrelated to this module). `BlackHole`
 /// discards; tests use it.
 #[derive(Debug, Clone)]
 pub enum HookSink {
@@ -176,7 +176,7 @@ pub enum HookSink {
     /// Placeholder. Treats writes as `eprintln!` debug-log lines.
     /// See `conduit/src/hcom.rs` for the disable reason and the TODO
     /// pointing at the drift fix.
-    Lorelake(/* TODO(conduit/hcom): enable once sangdb drift is fixed */ ()),
+    Lorelake(/* TODO(conduit/hcom): enable once iotadb drift is fixed */ ()),
     /// Discards all writes. Used in tests that assert hook behavior
     /// independently from sink behavior.
     BlackHole,

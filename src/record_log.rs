@@ -1,4 +1,4 @@
-//! A durable, append-only log of opaque records on `sangdb-log` (CRC-framed,
+//! A durable, append-only log of opaque records on `iotadb-log` (CRC-framed,
 //! torn-tail recovery, fsync policy), shared by every handle that opens the
 //! same file.
 //!
@@ -14,7 +14,7 @@
 use std::io;
 use std::path::Path;
 
-use sangdb_log::{FileWriter, FsyncPolicy, Log, Offset};
+use iotadb_log::{FileWriter, FsyncPolicy, Log, Offset};
 
 pub(crate) struct RecordLog {
     log: Log<FileWriter>,
@@ -68,10 +68,10 @@ impl RecordLog {
     }
 }
 
-pub(crate) fn writer_err(e: sangdb_log::WriterError) -> io::Error {
+pub(crate) fn writer_err(e: iotadb_log::WriterError) -> io::Error {
     match e {
-        sangdb_log::WriterError::Io(e) => e,
-        sangdb_log::WriterError::SimulatedCrash => io::Error::other("simulated crash"),
+        iotadb_log::WriterError::Io(e) => e,
+        iotadb_log::WriterError::SimulatedCrash => io::Error::other("simulated crash"),
     }
 }
 

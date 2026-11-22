@@ -15,7 +15,7 @@ Ptyktos artifact/context surfaces.
 | TypeScript code mode over a tool catalog | `codemode` | Implemented |
 | Caller-side hooks, audit records, redaction examples | `hooks` | Implemented |
 | Artifact server | `artifact` | Implemented (kleis kvlog storage) |
-| hcom bus and leased task queue | `hcom` (on `taskq/`) | Implemented: tasks in a `taskq` leased queue, bus events in a sangdb-log; legacy `hcom_task_*` functions are deprecated shims; a pre-taskq `hcom.kvlog` is imported once on first open |
+| hcom bus and leased task queue | `hcom` (on `taskq/`) | Implemented: tasks in a `taskq` leased queue, bus events in a iotadb-log; legacy `hcom_task_*` functions are deprecated shims; a pre-taskq `hcom.kvlog` is imported once on first open |
 
 ## Hosted catalog
 

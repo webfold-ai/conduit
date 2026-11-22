@@ -15,15 +15,15 @@
 //! Ptyktos's SWOT-VS-COMPETITORS.md identified A2A as the only major spec
 //! gap vs. nasiko. Rather than re-implement, this lifts nasiko's shape
 //! (their `nasiko_types::a2a` thin wrapper around `a2a-lf`) into
-//! `conduit::a2a`, backed by `sangdb` for registry storage (using
+//! `conduit::a2a`, backed by `iotadb` for registry storage (using
 //! `merge_max_converges` over a `LinearOrder` for the versioned registry —
-//! see `sangdb::ontology::conflicts::resolve_by_max`, the canonical Ptyktos
+//! see `iotadb::ontology::conflicts::resolve_by_max`, the canonical Ptyktos
 //! CRDT primitive).
 //!
 //! Ptyktos-specific changes vs. nasiko's shape:
 //!   - **No Postgres.** nasiko stores AgentCards in Postgres via sqlx; we
-//!     store them in `sangdb::OntologyStore` (Ptyktos substrate). Same
-//!     conflict-free semantics via `sangdb::ontology::conflicts::resolve_by_max`.
+//!     store them in `iotadb::OntologyStore` (Ptyktos substrate). Same
+//!     conflict-free semantics via `iotadb::ontology::conflicts::resolve_by_max`.
 //!   - **No docker-compose control plane.** nasiko's A2A lives behind its
 //!     orchestrator; we live behind conduit's hcom + artifact server.
 //!   - **No rate limiter middleware.** nasiko rate-limits unauthenticated
@@ -66,9 +66,9 @@ pub use a2a_protocol_types;
 // ─── Ptyktos-specific types ────────────────────────────────────────────────
 
 /// Ptyktos agent registration record. Mirrors nasiko's `AgentRow` but
-/// uses sangdb-compatible types: `agent_id` is a UUID v7 (time-ordered, the
-/// same shape `sangdb::ontology::Entity::entity_id` uses), `skills` are
-/// `sangdb::ontology::PropertyValue` JSON values.
+/// uses iotadb-compatible types: `agent_id` is a UUID v7 (time-ordered, the
+/// same shape `iotadb::ontology::Entity::entity_id` uses), `skills` are
+/// `iotadb::ontology::PropertyValue` JSON values.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentRegistration {
     pub agent_id: String,
@@ -77,7 +77,7 @@ pub struct AgentRegistration {
     pub url: Option<String>,
     pub skills: Vec<AgentSkill>,
     pub registered_at: u64,
-    /// Version field — `sangdb::ontology::conflicts::resolve_by_max` over
+    /// Version field — `iotadb::ontology::conflicts::resolve_by_max` over
     /// this `LinearOrder` is the CRDT that gives us conflict-free
     /// re-registration when two peers register concurrently.
     pub version: u64,

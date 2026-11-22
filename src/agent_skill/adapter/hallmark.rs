@@ -43,7 +43,7 @@
 //! Each violation is [`HallmarkViolation`] with `gate` (string e.g.
 //! `"V1"`, `"V46"`), `severity` (High / Medium / Low), and `evidence`
 //! (the substring that triggered the check). The harness writes these to
-//! the sangdb `hallmark_violations` table with the run_id lineage.
+//! the iotadb `hallmark_violations` table with the run_id lineage.
 
 use serde::Serialize;
 use thiserror::Error;

@@ -24,7 +24,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use taskq::TaskQueue;
-use sangdb_log::FsyncPolicy;
+use iotadb_log::FsyncPolicy;
 use tempfile::TempDir;
 
 // ─── Baseline: a copy of the old `hcom_tasks_pending` ───────────────────────

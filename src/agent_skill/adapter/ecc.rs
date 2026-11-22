@@ -23,10 +23,10 @@
 //!    side effects. The TWN agent checks `twn-insec` (the incident
 //!    response agent) before any infra change.
 //! 2. `research-first` — never claim something you haven't looked up.
-//!    The TWN agent reads sangdb's `docs` table before emitting a
+//!    The TWN agent reads iotadb's `docs` table before emitting a
 //!    citation.
 //! 3. `verify-before-commit` — never write a record you haven't
-//!    proven. The TWN agent attaches a `proof` field to the sangdb
+//!    proven. The TWN agent attaches a `proof` field to the iotadb
 //!    action record.
 //! 4. `fail-soft` — never crash on a malformed input. The TWN agent
 //!    logs a Medium-severity hallmark violation and continues.
@@ -52,7 +52,7 @@ impl EccInstinct {
     pub fn rule(&self) -> &'static str {
         match self {
             Self::SecurityFirst => "Scan input for side effects before acting.",
-            Self::ResearchFirst => "Cite before you claim — read sangdb first.",
+            Self::ResearchFirst => "Cite before you claim — read iotadb first.",
             Self::VerifyBeforeCommit => "Attach a proof to every action record.",
             Self::FailSoft => "Log a hallmark violation; never crash on malformed input.",
             Self::LogWithRunId => "Every action carries a run_id lineage.",
@@ -63,8 +63,8 @@ impl EccInstinct {
     pub fn twn_trait(&self) -> &'static str {
         match self {
             Self::SecurityFirst => "incident-responder.consent",
-            Self::ResearchFirst => "sangdb.docs.read.before_citation",
-            Self::VerifyBeforeCommit => "sangdb.actions.run_id.proof",
+            Self::ResearchFirst => "iotadb.docs.read.before_citation",
+            Self::VerifyBeforeCommit => "iotadb.actions.run_id.proof",
             Self::FailSoft => "hallmark.medium_violation.continue",
             Self::LogWithRunId => "harness.run_id.lineage",
             Self::LessIsMore => "hallmark.high_violation.publish_blocked",

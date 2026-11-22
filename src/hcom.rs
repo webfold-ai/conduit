@@ -6,7 +6,7 @@
 //! - `queue/` — a [`taskq::TaskQueue`]: the source of truth for tasks. Task
 //!   ids are log offsets (collision-free), claims are leased and fenced, and
 //!   a restart replays to exactly the live state.
-//! - `bus.log` — a `sangdb-log` of every bus event `(session_id, kind,
+//! - `bus.log` — a `iotadb-log` of every bus event `(session_id, kind,
 //!   agent_id, body)`, in append order. [`replay_hcom`] and the broadcast
 //!   wire line read from here. Task operations also write their legacy
 //!   `task` / `task-done` / `task-result` events here so existing bus
@@ -54,7 +54,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use sangdb_log::FsyncPolicy;
+use iotadb_log::FsyncPolicy;
 use taskbus_outbox::token::fnv1a_64;
 use taskq::{TaskQueue, TaskState};
 

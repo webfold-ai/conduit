@@ -114,7 +114,7 @@ Ordered by dependency, not by domain. Each step names the real file it touches.
    - **The remaining, honest gap, discovered mid-task and explicitly not fixed here:** the real `ai-gateway` repo currently cannot run `cargo build`/`cargo test` end-to-end at all, for reasons unrelated to Switchyard. Two independent pre-existing problems, both from earlier (uncommitted) session work: (a) the pinned toolchain (`rust-toolchain.toml`, rustc 1.88) can't build `headroom-core`'s pinned `tree-sitter = "=0.27.0"` (needs rustc ≥1.90) at all — dependency resolution fails before rustc even runs; (b) under a newer toolchain that gets past that, the `telos-client` git dependency (for `PluginConfig::TelosGate`) pulls axum 0.7 while `hub` itself uses axum 0.8, and that produces real `E0277` type errors in the `TelosGate`, `ToolFederation`, and `SpendLedger` plugin branches of `src/pipelines/pipeline.rs` (their `.layer()`/`.merge()` calls). Both are T2-era (TelosGate/HeadroomCompress/ToolFederation) dependency-pinning problems, not Switchyard's, and were left alone — fixing them means either bumping the toolchain pin (affects the Docker image and everything else that assumes 1.88) or re-pinning `telos-client`'s/`headroom-core`'s own transitive deps, both real decisions outside T3's mandate. The Switchyard-specific verification above was run in an isolated scratch copy of the repo with *only* those three already-broken, unrelated plugin branches stubbed to no-ops (not touching any Switchyard code) so the rest of the crate could compile — the real repo's working tree was left with just the two safe, in-scope fixes (stale `switchyard/` dir removed, dead `pipelines::auto` disabled).
    - **Net honest state:** `SwitchyardRouter` now has a real, reachable, single-tier config wired to it, and the routing mechanism itself is proven live over real HTTP, not theoretical. It is still not multi-tier — no genuinely different, reachable, capability-verified Medium/Frontier endpoint exists yet — and a fully authenticated live call to that one real tier was not personally demonstrated this session for lack of any credential to attempt it with. Do not upgrade this row to "multi-tier" or "fully live-verified" until both of those are separately closed.
 
-5. **First real consumers, in order, one at a time:** `sangsec`, then `agent-loop`. **Correction (this session): `sangsec` is a deterministic security-rule engine (YARA/Sigma/Wazuh/Semgrep matching) — its actual match/allow/deny/severity verdicts MUST NOT be replaced by a `tim` decision.** A probabilistic model has no business making or overriding a security-enforcement call; "94% confident" is not a substitute for "the rule matched." The correct integration shape is `tim` *augmenting* the deterministic workflow — triage/prioritization ahead of the deterministic engine (ordering/batching work, never gating it), or an advisory annotation layered on top of an already-deterministic verdict (visible alongside it, never fed back into enforcement) — or picking a genuinely non-enforcement heuristic (display formatting, categorization with zero security consequence) if one exists. If no such fit exists in `sangsec`, that is itself the correct finding to report, not a reason to force a bad integration. Do not start a second consumer until the first one's numbers (Part 4) are in. **UPDATE 2026-09-21 (T7): `agent-loop` investigated and closed as a genuine no-fit — not technically linkable (hand-emitted x86-64 machine code, no Rust/heap/libc of any kind, stricter than `#![no_std]`), and its one decision (a raw byte-compare gating termination vs. `execve`-ing the LLM's response as a shell command) is exactly the deterministic/security-critical shape 4.5.3 forbids touching, with no secondary non-gating decision surface anywhere in the repo to attach an advisory signal to instead. Full account in Part 4.6 T7 and the Part 5 addendum. This ordering item is now fully executed (both named consumers actioned); a third consumer, if pursued, needs a fresh candidate.** **UPDATE 2026-09-21 (T8): fresh third consumer picked and shipped — `syndesi` itself (the real Rust production agent loop this ecosystem runs, not `agent-loop`), specifically its per-step tool-dispatch path (`main.rs`'s `execute_action_ext`/`run_tool_batch`/`PendingToolLoop`). Same augment-never-gate boundary applied and held: `gate_and_guardrail_check` (AIM/sangDB ACL/guardrail/Telos), `needs_permission_prompt`, and `ToolRunner::run_with_permissions` are byte-for-byte unchanged; the new code computes an advisory label strictly after `result: ActionResult` is already fully decided and appends it to the log string, never reading it back into anything that gates. Full account in Part 4.6 T8 and Part 5.** **UPDATE 2026-09-21 (T9): not a `tim`-consumer task — a separate, user-directed architecture extraction.** `agent-loop`'s dead ELF content was lifted into a real, reusable Rust agent-loop core (`action`/`turn`/`gate`/`tool_loop`/`dispatch` modules), and `syndesi` now depends on it for `CodeAction`/`ToolRunner`, `plan_turn`, and the `execute_action_ext`/`run_tool_batch` dispatch orchestration, behind two new traits (`PolicyGate`, `ToolLoopHost`) a `telos`/`conduit`-native host (T10) can implement without depending on syndesi. Full account in Part 4.6 T9 and the Part 5 addendum.
+5. **First real consumers, in order, one at a time:** `sangsec`, then `agent-loop`. **Correction (this session): `sangsec` is a deterministic security-rule engine (YARA/Sigma/Wazuh/Semgrep matching) — its actual match/allow/deny/severity verdicts MUST NOT be replaced by a `tim` decision.** A probabilistic model has no business making or overriding a security-enforcement call; "94% confident" is not a substitute for "the rule matched." The correct integration shape is `tim` *augmenting* the deterministic workflow — triage/prioritization ahead of the deterministic engine (ordering/batching work, never gating it), or an advisory annotation layered on top of an already-deterministic verdict (visible alongside it, never fed back into enforcement) — or picking a genuinely non-enforcement heuristic (display formatting, categorization with zero security consequence) if one exists. If no such fit exists in `sangsec`, that is itself the correct finding to report, not a reason to force a bad integration. Do not start a second consumer until the first one's numbers (Part 4) are in. **UPDATE 2026-09-21 (T7): `agent-loop` investigated and closed as a genuine no-fit — not technically linkable (hand-emitted x86-64 machine code, no Rust/heap/libc of any kind, stricter than `#![no_std]`), and its one decision (a raw byte-compare gating termination vs. `execve`-ing the LLM's response as a shell command) is exactly the deterministic/security-critical shape 4.5.3 forbids touching, with no secondary non-gating decision surface anywhere in the repo to attach an advisory signal to instead. Full account in Part 4.6 T7 and the Part 5 addendum. This ordering item is now fully executed (both named consumers actioned); a third consumer, if pursued, needs a fresh candidate.** **UPDATE 2026-09-21 (T8): fresh third consumer picked and shipped — `syndesi` itself (the real Rust production agent loop this ecosystem runs, not `agent-loop`), specifically its per-step tool-dispatch path (`main.rs`'s `execute_action_ext`/`run_tool_batch`/`PendingToolLoop`). Same augment-never-gate boundary applied and held: `gate_and_guardrail_check` (AIM/iotadb ACL/guardrail/Telos), `needs_permission_prompt`, and `ToolRunner::run_with_permissions` are byte-for-byte unchanged; the new code computes an advisory label strictly after `result: ActionResult` is already fully decided and appends it to the log string, never reading it back into anything that gates. Full account in Part 4.6 T8 and Part 5.** **UPDATE 2026-09-21 (T9): not a `tim`-consumer task — a separate, user-directed architecture extraction.** `agent-loop`'s dead ELF content was lifted into a real, reusable Rust agent-loop core (`action`/`turn`/`gate`/`tool_loop`/`dispatch` modules), and `syndesi` now depends on it for `CodeAction`/`ToolRunner`, `plan_turn`, and the `execute_action_ext`/`run_tool_batch` dispatch orchestration, behind two new traits (`PolicyGate`, `ToolLoopHost`) a `telos`/`conduit`-native host (T10) can implement without depending on syndesi. Full account in Part 4.6 T9 and the Part 5 addendum.
 
 ---
 
@@ -272,7 +272,7 @@ The risk named in the request was: low success rate, not fast, does not generali
       instruction, before writing any code: read `main.rs`'s `handle_key`/`spawn_llm`/
       `run_llm_request` (the model-call trigger path), the `CodeAction` enum and its execution
       (`agent.rs::coder`, `execute_action`/`execute_action_ext` in `main.rs`),
-      `gate_and_guardrail_check` (the real AIM-revocation + sangDB ACL + guardrail `pre_tool` +
+      `gate_and_guardrail_check` (the real AIM-revocation + iotadb ACL + guardrail `pre_tool` +
       Telos enforcement stack — confirmed off limits, matches sangsec's `isolated` field
       exactly), and `PendingToolLoop`/`run_tool_batch` (the real one-at-a-time dispatch of the
       model's resolved tool calls).
@@ -306,7 +306,7 @@ The risk named in the request was: low success rate, not fast, does not generali
         `execute_action_ext`, strictly AFTER `result: ActionResult` is already fully computed
         (past `gate::check_local`, `gate_and_guardrail_check`, and
         `ToolRunner::run_with_permissions`), and only appended to the returned log string — the
-        same string that flows into the session transcript and the `tool_result` hcom/sangdb
+        same string that flows into the session transcript and the `tool_result` hcom/iotadb
         event via `finish_tool_item`. `result.ok`/`result.error` are computed exactly as before;
         nothing in the new code path is read by anything upstream of the log line. Gated behind
         the existing `boostfold` feature (matching `mcp.rs`'s/`token_fold.rs`'s established
@@ -451,7 +451,7 @@ The risk named in the request was: low success rate, not fast, does not generali
         keep this pass's verified surface honest rather than half-wired across two call sites.
       - **What T10 needs to build on.** The two traits (`PolicyGate`, `ToolLoopHost`) are the
         real seam: a `telos`-native host implements `PolicyGate` directly against `telos`'s own
-        policy engine (no AIM/sangDB/Cedar/guardrail types leak through the trait boundary —
+        policy engine (no AIM/iotadb/Cedar/guardrail types leak through the trait boundary —
         checked, the trait's only surface is `subject()`/`check_local()`/`check_full()`), and a
         `conduit`-native host implements `ToolLoopHost` to drive its own tool-call batches
         through `run_tool_batch`'s exact ordering semantics. `McpDispatch` is defined but has
@@ -482,7 +482,7 @@ The risk named in the request was: low success rate, not fast, does not generali
         Cargo.toml already pins. Committed as an isolated set of hunks (`git hash-object` +
         `git update-index --cacheinfo` against `HEAD`'s `Cargo.toml`/`src/lib.rs`, not
         `git add -A`) so a concurrent session's own in-progress, unrelated work in the same
-        working tree (bedrock temporarily disabled pending an unrelated upstream sangdb
+        working tree (bedrock temporarily disabled pending an unrelated upstream iotadb
         break, `codemode.rs`'s rquickjs/oxc deps) landed in neither this commit nor its diff
         — confirmed after commit: `git diff` on `Cargo.toml`/`src/lib.rs` shows only that
         other session's changes, still uncommitted, exactly as found. `CARGO_INCREMENTAL=0
@@ -491,7 +491,7 @@ The risk named in the request was: low success rate, not fast, does not generali
       - **`telos`: `TelosPolicyGate` implements `agent_loop::gate::PolicyGate`**
         (`telos-client/src/agent_loop_gate.rs`, new file). Unlike `syndesi`'s own
         `PolicyGate` impl on `State` (which folds Telos in as the last of four layers behind
-        AIM/sangDB/guardrail), this is a genuinely `telos`-native host — no AIM/sangDB/Cedar-
+        AIM/iotadb/guardrail), this is a genuinely `telos`-native host — no AIM/iotadb/Cedar-
         entity/guardrail type anywhere near the trait boundary. `check_local` always allows
         (telos-policy has no separate synchronous, no-I/O concept of its own to short-circuit
         on — allowing here changes nothing about what gets decided, it just avoids evaluating
@@ -630,7 +630,7 @@ Rust agent loop this ecosystem runs (a "textfold TUI agent — opencode replacem
 T7 closed. Investigated the real per-step action-execution/dispatch flow before writing anything:
 `main.rs`'s `handle_key`/`spawn_llm`/`run_llm_request` (the model-call trigger path), the
 `CodeAction` enum and its execution (`agent.rs::coder`, `execute_action`/`execute_action_ext`),
-`gate_and_guardrail_check` (the real enforcement stack: AIM revocation, sangDB ACL, the
+`gate_and_guardrail_check` (the real enforcement stack: AIM revocation, iotadb ACL, the
 guardrail's `pre_tool`, Telos — confirmed off limits), and `PendingToolLoop`/`run_tool_batch` (the
 real one-tool-call-at-a-time dispatch loop).
 
@@ -667,7 +667,7 @@ Option<String>`. Called from a new `bash_advisory_suffix` helper inside `main.rs
 `execute_action_ext`, strictly after `result: ActionResult` is already fully computed by the real
 `gate::check_local` → `gate_and_guardrail_check` → `ToolRunner::run_with_permissions` chain, and
 only appended as a trailing `\n[advisory: category=... verdict=...]` line to the string that
-already flows into the session transcript and the `tool_result` hcom/sangdb event. `result.ok`/
+already flows into the session transcript and the `tool_result` hcom/iotadb event. `result.ok`/
 `result.error` — the fields that actually decide what the caller does next — are unchanged and
 unread by the new code. Gated behind the crate's existing `boostfold` feature (the established
 convention for modelfold-heavy code here, matching `mcp.rs`/`token_fold.rs`), with an
@@ -837,7 +837,7 @@ were left exactly as found, uncommitted, for that session to commit on its own.
 
 **What T10 needs to build on, concretely.** The two real seams are `agent_loop::gate::PolicyGate`
 (implement `subject()`/`check_local()`/`check_full()` against `telos`'s own policy engine — the
-trait's surface never leaks an AIM/sangDB/Cedar/guardrail type, checked directly against its
+trait's surface never leaks an AIM/iotadb/Cedar/guardrail type, checked directly against its
 definition) and `agent_loop::tool_loop::ToolLoopHost` (implement the six methods against
 `conduit`'s own tool-call-batch state, the same shape `StateWithUi` satisfies for syndesi's TUI).
 `McpDispatch`'s first real implementation and `web_backend.rs`'s `WebStateWithUi`-shaped
@@ -881,7 +881,7 @@ after committing.
 **Concurrent-session hygiene, actually done, not assumed safe.** This working tree had a
 different, unrelated session's in-progress changes already present when this task started:
 `Cargo.toml`'s `bedrock` dependency temporarily commented out (an unrelated, pre-existing upstream
-sangdb API-drift break — 109 errors, missing Lorelake methods, confirmed via that session's own
+iotadb API-drift break — 109 errors, missing Lorelake methods, confirmed via that session's own
 code comment, not investigated further here per this task's own scope discipline) plus
 `rquickjs`/`oxc` deps and a hashtrinity `[patch]` removal for `codemode.rs` verification, and
 `src/lib.rs`'s `artifact`/`hcom` modules gated off for the same reason. Rather than `git add -A`
@@ -895,7 +895,7 @@ session's changes, still uncommitted, byte-identical to before this task started
 
 **`telos`: `TelosPolicyGate` (`telos-client/src/agent_loop_gate.rs`).** A genuinely
 `telos`-native `PolicyGate` — unlike `syndesi`'s own impl on `State` (Telos as the last of four
-enforcement layers behind AIM/sangDB/guardrail), this type holds nothing but a `TelosEngine`, an
+enforcement layers behind AIM/iotadb/guardrail), this type holds nothing but a `TelosEngine`, an
 `AgentContext`, and a subject label. `check_local` always returns `Allow`: telos-policy has no
 synchronous, no-I/O fast path of its own to run there, so allowing unconditionally at that layer
 changes nothing about what gets decided — every real decision is inside `check_full`, which is

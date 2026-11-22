@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["taskq-core", "taskq"]
 
-# taskq — a leased task queue built on Ptyktos/sangdb's std-only durable log
+# taskq — a leased task queue built on webfold-ai/iotadb's std-only durable log
 # (CRC32 frames, append -> Offset, read_from(Offset), tail(Offset), fsync
 # policy enum, CRC-protected checkpoint, compaction). Its own workspace, so
 # `cargo test` here builds it on its own; conduit depends on `taskq/taskq` by

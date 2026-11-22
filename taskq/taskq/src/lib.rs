@@ -1,4 +1,4 @@
-//! `taskq` — the leased task queue adapter over `sangdb-log`.
+//! `taskq` — the leased task queue adapter over `iotadb-log`.
 //!
 //! This crate is the adapter half of the taskq migration that retires
 //! `conduit/src/hcom.rs`. It contains:
@@ -17,7 +17,7 @@
 //!
 //! ## On-disk wire format
 //!
-//! The adapter writes 8 record types to a single `sangdb_log::Log`:
+//! The adapter writes 8 record types to a single `iotadb_log::Log`:
 //!
 //! | Tag | Record | Fold-visible |
 //! |-----|--------|--------------|
@@ -61,7 +61,7 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use sangdb_log::{FileWriter, FsyncPolicy, Log, Offset};
+use iotadb_log::{FileWriter, FsyncPolicy, Log, Offset};
 
 // ─── wire codec ─────────────────────────────────────────────────────────────
 
@@ -276,7 +276,7 @@ fn read_u32(b: &[u8]) -> Result<(u32, &[u8]), DecodeError> {
 }
 
 // Read `need` bytes from the events log starting at `start` directly via
-// the file system. `sangdb_log`'s public read API returns iterator-based
+// the file system. `iotadb_log`'s public read API returns iterator-based
 // frames; we need a raw byte pull for the wire codec.
 fn read_events_chunked(dir: &Path, start: Offset, out: &mut [u8]) -> io::Result<usize> {
     let data_path = dir.join("events.log");
@@ -288,7 +288,7 @@ fn read_events_chunked(dir: &Path, start: Offset, out: &mut [u8]) -> io::Result<
 
 // ─── TaskQueue ──────────────────────────────────────────────────────────────
 
-/// A leased task queue persisted via `sangdb-log`. Two handles on the same
+/// A leased task queue persisted via `iotadb-log`. Two handles on the same
 /// `dir` are independent — they communicate only through the on-disk log.
 ///
 /// `TaskQueue` is **not** `Sync`; wrap in a `Mutex` if a single handle must
@@ -409,7 +409,7 @@ impl TaskQueue {
             if (nb as u64) < len as u64 {
                 break;
             }
-            // Body only — sangdb-log's frame header is unrelated to our
+            // Body only — iotadb-log's frame header is unrelated to our
             // wire codec. The body begins with our tag byte.
             match decode_record(&body) {
                 Ok(DecodedRecord::Event(ev)) => {
@@ -426,7 +426,7 @@ impl TaskQueue {
         }
         self.next_offset = pos;
         self.state.set_last_offset(self.next_offset);
-        // CRITICAL: re-run sangdb-log's tail validation so the log's
+        // CRITICAL: re-run iotadb-log's tail validation so the log's
         // internal `end` advances to the file's current length. Without
         // this, `self.log.end_offset()` stays at whatever value it had
         // when this handle was opened, even though records from another
@@ -452,12 +452,12 @@ impl TaskQueue {
         self.refresh()?;
         // task_id == log offset of the upcoming Enqueued record. We can
         // only know that offset after computing the size of the
-        // payload record (and its 8-byte sangdb-log frame header) that
+        // payload record (and its 8-byte iotadb-log frame header) that
         // must precede it. We write the payload record first; the
         // Enqueued record then lands at exactly the offset we said it
         // would.
         let payload_wire_size = 1u64 + 8 + 4 + payload.len() as u64;
-        let payload_record_size = payload_wire_size + 8; // + sangdb-log frame header
+        let payload_record_size = payload_wire_size + 8; // + iotadb-log frame header
         let payload_offset = self.next_offset;
         let task_id = payload_offset + payload_record_size;
 
@@ -589,7 +589,7 @@ impl TaskQueue {
         Ok(())
     }
 
-    /// Force a checkpoint sidecar write (mirror of `sangdb_log::Log::sync`).
+    /// Force a checkpoint sidecar write (mirror of `iotadb_log::Log::sync`).
     pub fn sync(&mut self) -> io::Result<()> {
         self.log.sync().map_err(ioerr_writer)?;
         Ok(())
@@ -617,10 +617,10 @@ impl TaskQueue {
     }
 }
 
-fn ioerr_writer(e: sangdb_log::WriterError) -> io::Error {
+fn ioerr_writer(e: iotadb_log::WriterError) -> io::Error {
     match e {
-        sangdb_log::WriterError::Io(e) => e,
-        sangdb_log::WriterError::SimulatedCrash => io::Error::other("simulated crash"),
+        iotadb_log::WriterError::Io(e) => e,
+        iotadb_log::WriterError::SimulatedCrash => io::Error::other("simulated crash"),
     }
 }
 
@@ -629,9 +629,9 @@ fn ioerr_writer(e: sangdb_log::WriterError) -> io::Error {
 /// automatically at group boundaries, Manual at the caller's explicit
 /// `sync()`). This keeps the bench workloads tractable while
 /// preserving production durability semantics.
-fn maybe_sync(log: &mut sangdb_log::Log<sangdb_log::FileWriter>, policy: sangdb_log::FsyncPolicy) -> io::Result<()> {
+fn maybe_sync(log: &mut iotadb_log::Log<iotadb_log::FileWriter>, policy: iotadb_log::FsyncPolicy) -> io::Result<()> {
     match policy {
-        sangdb_log::FsyncPolicy::EveryRecord => log.sync().map_err(ioerr_writer),
+        iotadb_log::FsyncPolicy::EveryRecord => log.sync().map_err(ioerr_writer),
         _ => Ok(()),
     }
 }
