@@ -5,6 +5,8 @@
 
 use crate::client::{McpError, McpStdioClient, McpTool};
 use crate::hooks::{dispatch_federated_with_hooks, HookBus};
+use crate::mcp_config::{RawServer, ServerSpec};
+use crate::telos_gate::{ToolGate, ToolGateDecision};
 use hashtrinity::Table;
 use serde_json::Value;
 use std::sync::Arc;
@@ -48,6 +50,55 @@ pub struct CatalogEntry {
 
 pub fn prefixed_name(server: &str, tool: &str) -> String {
     format!("{server}_{tool}")
+}
+
+/// Turn parsed upstream specs ([`crate::mcp_config::parse_mcp_servers`]) into the table
+/// [`spawn_upstreams`] takes. This is how `sre-mcp` is registered: one `local` entry named
+/// `sre` (see `docs/SRE.md`); its tools then appear as `sre_<tool>` via [`prefixed_name`].
+pub fn servers_from_specs(specs: Vec<ServerSpec>) -> Table<String, McpConfig> {
+    let mut table = Table::new();
+    for spec in specs {
+        let cfg = match spec.server {
+            RawServer::Local {
+                command,
+                cwd,
+                environment,
+                enabled,
+                timeout,
+            } => {
+                let mut env = Table::new();
+                for (k, v) in environment {
+                    env.insert(k, v);
+                }
+                McpConfig::Local(McpLocalConfig {
+                    command,
+                    cwd,
+                    environment: env,
+                    enabled,
+                    timeout,
+                })
+            }
+            RawServer::Remote {
+                url,
+                headers,
+                enabled,
+                timeout,
+            } => {
+                let mut h = Table::new();
+                for (k, v) in headers {
+                    h.insert(k, v);
+                }
+                McpConfig::Remote(McpRemoteConfig {
+                    url,
+                    headers: h,
+                    enabled,
+                    timeout,
+                })
+            }
+        };
+        table.insert(spec.name, cfg);
+    }
+    table
 }
 
 /// Spawn + initialize every enabled `McpConfig::Local` entry. `McpConfig::Remote`
@@ -155,12 +206,9 @@ pub async fn call_federated_with_hooks(
     }
     let upstream = &mut upstreams[entry.upstream_idx];
     let tool_name = entry.tool.name.clone();
-    let result = dispatch_federated_with_hooks(
-        bus,
-        prefixed,
-        arguments,
-        move |args| async move { upstream.client.call_tool(&tool_name, args).await },
-    )
+    let result = dispatch_federated_with_hooks(bus, prefixed, arguments, move |args| async move {
+        upstream.client.call_tool(&tool_name, args).await
+    })
     .await?;
     Some(result)
 }
@@ -207,6 +255,71 @@ async fn operately_gate() -> Result<(), McpError> {
         )));
     }
     Ok(())
+}
+
+/// Telos-gated variant of [`call_federated`]. The tool's advertised annotations decide
+/// the path ([`ToolGate::evaluate_tool`]): read-only tools are allowed without the engine,
+/// everything else is decided by it. Fails closed: a gate error, a denial and an
+/// approval-required answer all return `Err` and the upstream is **not** called.
+///
+/// `meta` is sent as the request's MCP `_meta` (host-supplied, e.g.
+/// `{"sre-core/investigation_id": "...", "sre-core/caller": "peregrine"}`), which is how an
+/// investigation id reaches `sre-mcp`'s own action gate. With `bus`, the call is also wrapped
+/// in the hook bus (audit), after the gate has allowed it.
+///
+/// `None` means no such federated tool exists, as for [`call_federated`].
+#[allow(clippy::too_many_arguments)]
+pub async fn call_federated_gated(
+    catalog: &[CatalogEntry],
+    upstreams: &mut [Upstream],
+    prefixed: &str,
+    arguments: Value,
+    gate: &ToolGate,
+    tenant_id: Option<&str>,
+    meta: Option<Value>,
+    bus: Option<&Arc<HookBus>>,
+) -> Option<Result<String, McpError>> {
+    let entry = catalog.iter().find(|e| e.prefixed_name == prefixed)?;
+    match gate
+        .evaluate_tool(prefixed, entry.tool.annotations.as_ref(), tenant_id)
+        .await
+    {
+        Ok(ToolGateDecision::Allow) => {}
+        Ok(ToolGateDecision::Deny(reason)) => {
+            return Some(Err(McpError::Protocol(format!(
+                "tool call denied by policy: {reason}"
+            ))))
+        }
+        Ok(ToolGateDecision::ApprovalRequired) => {
+            return Some(Err(McpError::Protocol(
+                "tool call requires approval; it was not executed".into(),
+            )))
+        }
+        Err(e) => {
+            return Some(Err(McpError::Protocol(format!(
+                "policy gate unavailable, call refused: {e}"
+            ))))
+        }
+    }
+    let upstream = &mut upstreams[entry.upstream_idx];
+    let tool_name = entry.tool.name.clone();
+    match bus {
+        Some(bus) => {
+            dispatch_federated_with_hooks(bus, prefixed, arguments, move |args| async move {
+                upstream
+                    .client
+                    .call_tool_with_meta(&tool_name, args, meta)
+                    .await
+            })
+            .await
+        }
+        None => Some(
+            upstream
+                .client
+                .call_tool_with_meta(&tool_name, arguments, meta)
+                .await,
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -268,6 +381,34 @@ mod tests {
         let (upstreams, skipped) = spawn_upstreams(&servers).await;
         assert!(upstreams.is_empty());
         assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn servers_from_specs_registers_sre_mcp_as_a_local_upstream_named_sre() {
+        let specs = crate::mcp_config::parse_mcp_servers(
+            r#"{"mcp":{"sre":{"type":"local","command":["/usr/local/bin/sre-mcp","--config","/etc/sre/sre-mcp.toml"],"environment":{"SRE_CALLER":"conduit"},"timeout":30000},
+                      "off":{"type":"local","command":["x"],"enabled":false}}}"#,
+        )
+        .unwrap();
+        let servers = servers_from_specs(specs);
+        match servers
+            .iter()
+            .find(|(k, _)| k.as_str() == "sre")
+            .map(|(_, v)| v)
+        {
+            Some(McpConfig::Local(l)) => {
+                assert_eq!(l.command[0], "/usr/local/bin/sre-mcp");
+                assert!(l.enabled);
+                assert_eq!(l.timeout, Some(30000));
+                assert_eq!(l.environment.iter().count(), 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(servers.iter().count(), 2);
+        assert_eq!(
+            prefixed_name("sre", "prometheus_query"),
+            "sre_prometheus_query"
+        );
     }
 
     #[test]

@@ -516,6 +516,7 @@ mod tests {
                 name: name.to_string(),
                 description: desc.to_string(),
                 input_schema: schema,
+                annotations: None,
             },
         }
     }
