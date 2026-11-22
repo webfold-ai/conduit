@@ -35,12 +35,12 @@ transport = { git = "https://github.com/Ptyktos/transport", features = ["native"
 # rev 2c36b99 is the exact rev kleis, memoryfold and transport pin, so exactly
 # one hashtrinity instance resolves across the graph.
 hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity", rev = "2c36b995c82c073c71df7c28b14c62665d62cbf0", features = ["derive"] }
-# Artifact storage — kleis .kvlog AOF, byte-identical to the sangdb spec. Also
+# Artifact storage — kleis .kvlog AOF, byte-identical to the iotadb spec. Also
 # the reader for the one-time import of a pre-taskq hcom ledger (hcom.kvlog).
 # rev a696e1d is kleis's own tip (the commit that moved its deps to GitHub) and
 # the rev memoryfold pins.
-# kleis lives in the one sangdb repo now (auth/kleis); Ptyktos/kleis is archived.
-kleis = { git = "https://github.com/Ptyktos/sangdb", rev = "8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16", package = "kleis" }
+# kleis lives in the one iotadb repo now (auth/kleis); Ptyktos/kleis is archived.
+kleis = { git = "https://github.com/webfold-ai/iotadb", rev = "8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16", package = "kleis" }
 
 # Caretaker-evidence — ED25519-signed audit trail for every artifact publish.
 # Records who/what/where — never the artifact body (the sha256 in
@@ -82,18 +82,18 @@ a2a-protocol-types = "0.14"
 # Lives in its own crate with its own [workspace] table (members = [])
 # so it can be tested on its own. The async adapter at
 # src/task_bus_outbox.rs drives this core over TaskProvider from a durable
-# sangdb-log outbox; its fault-injection tests are in
+# iotadb-log outbox; its fault-injection tests are in
 # src/task_bus_outbox/tests.rs.
 taskbus-outbox = { path = "./taskbus-outbox" }
 
-# taskq — the leased task queue (taskq-core fold + adapter over sangdb-log)
+# taskq — the leased task queue (taskq-core fold + adapter over iotadb-log)
 # that `conduit::hcom` stores tasks in. Like taskbus-outbox it keeps its own
 # [workspace] (taskq/Cargo.toml: members taskq-core, taskq), so `cargo test`
 # inside taskq/ still builds it detached; as a path dependency here it builds
-# as part of conduit. sangdb-log is the same rev taskq pins (one copy in the
-# graph); hcom's bus log is a sangdb-log file too.
+# as part of conduit. iotadb-log is the same rev taskq pins (one copy in the
+# graph); hcom's bus log is a iotadb-log file too.
 taskq = { path = "./taskq/taskq" }
-sangdb-log = { git = "https://github.com/Ptyktos/sangdb", rev = "8db87b51fd728ccbcc40bac4efbefc3beec126b8", package = "sangdb-log" }
+iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "d3b8214895e55d2e802be27a9a1aabf293271fb7", package = "iotadb-log" }
 
 # telos-policy — the Cedar + GoRules ZEN + P&L engine behind
 # `conduit::telos_gate` (tools/call gating); `PolicyEngine::authorize` is async.

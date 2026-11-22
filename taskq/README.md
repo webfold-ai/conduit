@@ -13,7 +13,7 @@ taskq/
 ├── taskq-core/          # pure integer fold (Aeneas-extractable, std-only)
 │   ├── Cargo.toml
 │   └── src/lib.rs
-├── taskq/               # adapter over Ptyktos/sangdb:sangdb-log
+├── taskq/               # adapter over webfold-ai/iotadb:iotadb-log
 │   ├── Cargo.toml
 │   ├── src/lib.rs
 │   ├── tests/
@@ -104,12 +104,12 @@ to live here (`compat::import_hcom_kvlog`) is gone: it compared each key's
 first `|` field with `fleet`, but every legacy key is `hcom:`-prefixed, so it
 imported nothing; it also ignored `task-done` and decoded hex lossily.
 
-## Coupling to sangdb-log
+## Coupling to iotadb-log
 
-`taskq` depends on `sangdb-log` as a **git dependency**:
+`taskq` depends on `iotadb-log` as a **git dependency**:
 
 ```toml
-sangdb-log = { git = "https://github.com/Ptyktos/sangdb", rev = "8db87b51fd728ccbcc40bac4efbefc3beec126b8", package = "sangdb-log" }
+iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "8db87b51fd728ccbcc40bac4efbefc3beec126b8", package = "iotadb-log" }
 ```
 
 It uses:

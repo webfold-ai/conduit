@@ -43,7 +43,7 @@ so renaming a variant is breaking.
 The wire-up to the existing primitives is **not applied in this
 pass**. Applying it requires touching each primitive's call sites —
 that's the next step, and it goes after the `conduit/src/hcom.rs`
-sangdb-drift fix lands (re-enable `hcom.rs` so `HookSink::Lorelake`
+iotadb-drift fix lands (re-enable `hcom.rs` so `HookSink::Lorelake`
 becomes a real sink before putting audit logs through it). See the
 code comment on `HookSink::Lorelake`.
 
@@ -197,7 +197,7 @@ hook (`conduit::hooks::examples::audit_log`), which writes to
 | Variant | Behavior |
 |---|---|
 | `Jsonl(PathBuf)` | default; rotates at 100 MB; parent dirs created |
-| `Lorelake(())` | **placeholder** — see `conduit/src/hcom.rs` (disabled for sangdb drift). eprintln's every record. Re-enable hcom.rs and replace the placeholder arm to wire records into the Lorelake event ledger. |
+| `Lorelake(())` | **placeholder** — see `conduit/src/hcom.rs` (disabled for iotadb drift). eprintln's every record. Re-enable hcom.rs and replace the placeholder arm to wire records into the Lorelake event ledger. |
 | `BlackHole` | discards; tests use this when they want hook behavior but not sink output |
 
 ---
@@ -363,11 +363,11 @@ full table even before any wire-up has fired.
   public APIs are unchanged.
 - **`conduit/src/artifact.rs` and `conduit/src/hcom.rs` were not
   re-enabled.** They stay commented out in `lib.rs` per the
-  sangdb-drift blocker (separate task).
+  iotadb-drift blocker (separate task).
 - **`HookSink::Lorelake` is a placeholder.** It writes its records
   to `eprintln!` and returns. Real wiring depends on
   `conduit/src/hcom.rs` being buildable, which depends on the
-  `sangdb` API-drift fix.
+  `iotadb` API-drift fix.
 - **The five named primitives are not yet wired.** The hook
   surface exists; the call sites in
   `MemoryFold::add`/`Telos::decide`/etc. are still bare. That's

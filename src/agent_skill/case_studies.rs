@@ -60,7 +60,7 @@ pub fn case_study_list() -> Vec<CaseStudy> {
             url: "https://github.com/affaan-m/ECC".into(),
             category: Category::SkillToAdapt,
             reason: "Agent harness performance optimization system with skills, instincts, memory, security, research-first development.".into(),
-            twn_use: "Read once, adapt the `security` and `research-first` instincts into the TWN agent harness persona. The performance optimization discipline maps to the agent tick-budget in `fold/sangdb/agent-skill/src/agent-harness`.".into(),
+            twn_use: "Read once, adapt the `security` and `research-first` instincts into the TWN agent harness persona. The performance optimization discipline maps to the agent tick-budget in `fold/iotadb/agent-skill/src/agent-harness`.".into(),
         },
 
         // ===== Pattern references =====

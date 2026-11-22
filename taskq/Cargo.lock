@@ -79,15 +79,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "sangdb-log"
+name = "iotadb-log"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
+source = "git+https://github.com/webfold-ai/iotadb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
 
 [[package]]
 name = "taskq"
 version = "0.1.0"
 dependencies = [
- "sangdb-log",
+ "iotadb-log",
  "taskq-core",
  "tempfile",
 ]

@@ -746,6 +746,7 @@ dependencies = [
  "ed25519-compact",
  "futures-util",
  "hashtrinity",
+ "iotadb-log",
  "kleis",
  "operately-sdk",
  "oxc",
@@ -754,7 +755,6 @@ dependencies = [
  "reqwest 0.12.28",
  "ring",
  "rquickjs 0.11.0",
- "sangdb-log",
  "serde",
  "serde_json",
  "taskbus-outbox",
@@ -1988,6 +1988,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "iotadb-log"
+version = "0.1.0"
+source = "git+https://github.com/webfold-ai/iotadb?rev=d3b8214895e55d2e802be27a9a1aabf293271fb7#d3b8214895e55d2e802be27a9a1aabf293271fb7"
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2249,7 +2254,7 @@ dependencies = [
 [[package]]
 name = "kleis"
 version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sangdb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
+source = "git+https://github.com/webfold-ai/iotadb?rev=8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16#8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16"
 
 [[package]]
 name = "lalrpop"
@@ -4322,11 +4327,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sangdb-log"
-version = "0.1.0"
-source = "git+https://github.com/Ptyktos/sangdb?rev=8db87b51fd728ccbcc40bac4efbefc3beec126b8#8db87b51fd728ccbcc40bac4efbefc3beec126b8"
-
-[[package]]
 name = "schannel"
 version = "0.1.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5225,7 +5225,7 @@ version = "0.1.0"
 name = "taskq"
 version = "0.1.0"
 dependencies = [
- "sangdb-log",
+ "iotadb-log",
  "taskq-core",
 ]
 

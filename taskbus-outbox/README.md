@@ -80,7 +80,7 @@ Both columns are over the same SYNTHETIC fault schedule corpus
 ## The async adapter (in conduit)
 
 `conduit/src/task_bus_outbox.rs` drives this core over the real
-`TaskProvider` trait from a durable sangdb-log outbox, and is tested in
+`TaskProvider` trait from a durable iotadb-log outbox, and is tested in
 conduit (`src/task_bus_outbox/tests.rs`) through the real adapter against a
 fault-injecting provider: timeout after a server-side create, HTTP 500,
 list() lag, list/set_status failures, and a crash between the provider's

@@ -5,7 +5,7 @@
 //! The public contract follows Plannotator Artifact Server's useful core:
 //! capabilities, projects, staged uploads, immutable versions, review/raw
 //! links, and comment threads. The storage face is `kleis::kvlog` AOF: file bytes
-//! are content-addressed (sha256), metadata is versioned JSON. Byte-identical to sangdb.
+//! are content-addressed (sha256), metadata is versioned JSON. Byte-identical to iotadb.
 //!
 //! A local instance uses `~/.syndesi/artifacts.lake` (or
 //! `SYNDESI_ARTIFACT_ROOT`). A centralized instance is the same `web-serve`
@@ -34,7 +34,7 @@ const UPLOAD_TTL: Duration = Duration::from_secs(15 * 60);
 /// This used to be a direct call to `memoryfold::git_history::checkpoint`. The
 /// only memoryfold revs that carry `git_history` have non-optional sibling
 /// path dependencies (`../aim-core`, `../modelfold`, `../guardfold`,
-/// `../sangdb`) that cannot resolve from a git dependency, so the direct call
+/// `../iotadb`) that cannot resolve from a git dependency, so the direct call
 /// was what kept this module (and everything built on it) from compiling. The
 /// call was also already drifted: `checkpoint` now takes `(path, inventory_json,
 /// asserted)` and this site passed a non-JSON label as `inventory_json`.

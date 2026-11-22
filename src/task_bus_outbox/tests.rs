@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use futures_util::FutureExt;
-use sangdb_log::FsyncPolicy;
+use iotadb_log::FsyncPolicy;
 use taskbus_outbox::token::{extract_token, fnv1a_64};
 use taskbus_outbox::types::{Intent, OutboxEvent, ProviderStatus};
 

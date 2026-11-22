@@ -5,13 +5,13 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Leased task queue adapter over sangdb-log. Replaces conduit::hcom"
+description = "Leased task queue adapter over iotadb-log. Replaces conduit::hcom"
 
 [dependencies]
 taskq-core = { path = "../taskq-core" }
 # Pinned by rev (the commit taskq's lockfile already resolved) so conduit,
-# which depends on both taskq and sangdb-log, resolves one sangdb-log.
-sangdb-log = { git = "https://github.com/Ptyktos/sangdb", rev = "8db87b51fd728ccbcc40bac4efbefc3beec126b8", package = "sangdb-log" }
+# which depends on both taskq and iotadb-log, resolves one iotadb-log.
+iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "d3b8214895e55d2e802be27a9a1aabf293271fb7", package = "iotadb-log" }
 
 [dev-dependencies]
 tempfile = "3"

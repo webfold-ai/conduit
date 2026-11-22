@@ -23,8 +23,8 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::time::Instant;
 
-use sangdb_log::FsyncPolicy;
 use taskq::TaskQueue;
+use iotadb_log::FsyncPolicy;
 use tempfile::TempDir;
 
 // ─── Baseline: a copy of the old `hcom_tasks_pending` ───────────────────────

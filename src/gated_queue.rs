@@ -19,7 +19,7 @@
 //! (so every queue mutation is preceded by a recorded allow; a crash
 //! between the two leaves an allow with no mutation, never the reverse),
 //! then the enqueue / claim runs. Both events carry the engine's reason.
-//! The decision log is a sangdb-log next to the queue; a reopen replays it.
+//! The decision log is a iotadb-log next to the queue; a reopen replays it.
 //!
 //! **ApprovalRequired is unsupported.** The pinned `telos_policy::Decision`
 //! is allowed-or-denied only; the engine cannot produce an approval outcome
@@ -28,7 +28,7 @@
 use std::io;
 use std::path::Path;
 
-use sangdb_log::FsyncPolicy;
+use iotadb_log::FsyncPolicy;
 use taskq::{Claim, TaskQueue};
 
 use crate::record_log::{put_str, take_str, take_u8, RecordLog};

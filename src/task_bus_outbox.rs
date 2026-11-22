@@ -14,7 +14,7 @@
 //!   appends `CreateSent` / `CreateAcked` / `StatusSent` / `Acked` /
 //!   `Failed` / `Ticked` events to the log as it goes.
 //!
-//! The log (a [`crate::record_log::RecordLog`] on sangdb-log) is the
+//! The log (a [`crate::record_log::RecordLog`] on iotadb-log) is the
 //! durability boundary: every decision is re-derived from it on each pass,
 //! so a process that dies anywhere — including between the provider's
 //! create succeeding and `CreateAcked` being written — resumes by reopening
@@ -58,7 +58,7 @@
 use std::io;
 use std::path::Path;
 
-use sangdb_log::FsyncPolicy;
+use iotadb_log::FsyncPolicy;
 use taskbus_outbox::outbox::{self, ActionView, OutboxView};
 use taskbus_outbox::reconcile::reconcile;
 use taskbus_outbox::token::{embed_token, extract_token};

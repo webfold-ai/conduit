@@ -4,7 +4,7 @@
 //! `conduit/src/hcom.rs`. It contains **zero IO**: every public API takes an
 //! in-memory [`State`] and either folds an [`Event`] or runs a query against
 //! the folded state. The IO-bound adapter that materializes this state from
-//! a `sangdb_log::Log` lives in `taskq` (the sibling crate).
+//! a `iotadb_log::Log` lives in `taskq` (the sibling crate).
 //!
 //! ## State machine (per task, integer-keyed)
 //!
