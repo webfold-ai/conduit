@@ -3,6 +3,7 @@
 //! Speaks the wire protocol only — it does not decide policy. Callers (syndesi's
 //! `Gate`/`Guardrail`, or anything else) gate `tools/call` themselves.
 
+use crate::tool_annotations::ToolAnnotations;
 use hashtrinity::Error;
 use hashtrinity::Table;
 use serde_json::{json, Value};
@@ -31,6 +32,10 @@ pub struct McpTool {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+    /// MCP tool annotations as advertised (`readOnlyHint`, `destructiveHint`, ...),
+    /// `None` when the server declared none. The telos gate classifies calls by these
+    /// (`crate::telos_gate`); they are the server's own claim, not verified here.
+    pub annotations: Option<ToolAnnotations>,
 }
 
 /// A live stdio connection to one spawned MCP server. `initialize` must be
@@ -104,26 +109,7 @@ impl McpStdioClient {
     /// `tools/list` — every tool this server advertises.
     pub async fn list_tools(&mut self) -> Result<Vec<McpTool>, McpError> {
         let result = self.send_request("tools/list", json!({})).await?;
-        let Some(tools) = result.get("tools").and_then(Value::as_array) else {
-            return Ok(Vec::new());
-        };
-        Ok(tools
-            .iter()
-            .filter_map(|e| {
-                let name = e.get("name")?.as_str()?.to_string();
-                let description = e
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let input_schema = e.get("inputSchema").cloned().unwrap_or_else(|| json!({}));
-                Some(McpTool {
-                    name,
-                    description,
-                    input_schema,
-                })
-            })
-            .collect())
+        Ok(parse_tools(&result))
     }
 
     /// `tools/call` — `arguments` is a JSON object (pass `json!({})` for no
@@ -131,7 +117,23 @@ impl McpStdioClient {
     /// block; falls back to the raw result if the response carries no text
     /// block (e.g. image/audio-only content).
     pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Result<String, McpError> {
-        let params = json!({ "name": name, "arguments": arguments });
+        self.call_tool_with_meta(name, arguments, None).await
+    }
+
+    /// `tools/call` with an MCP `_meta` object on the request (a host-supplied
+    /// side channel, never model-controlled). `sre-mcp` reads
+    /// `sre-core/investigation_id` and `sre-core/caller` from it and shows them
+    /// to its action gate. `None` sends exactly what [`Self::call_tool`] always sent.
+    pub async fn call_tool_with_meta(
+        &mut self,
+        name: &str,
+        arguments: Value,
+        meta: Option<Value>,
+    ) -> Result<String, McpError> {
+        let mut params = json!({ "name": name, "arguments": arguments });
+        if let (Some(m), Some(obj)) = (meta, params.as_object_mut()) {
+            obj.insert("_meta".to_string(), m);
+        }
         let result = self.send_request("tools/call", params).await?;
         let Some(content) = result.get("content").and_then(Value::as_array) else {
             return Ok(result.to_string());
@@ -222,6 +224,32 @@ impl McpStdioClient {
     }
 }
 
+/// Every well-formed entry of a `tools/list` result (entries without a string
+/// `name` are skipped).
+pub(crate) fn parse_tools(result: &Value) -> Vec<McpTool> {
+    let Some(tools) = result.get("tools").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    tools
+        .iter()
+        .filter_map(|e| {
+            let name = e.get("name")?.as_str()?.to_string();
+            let description = e
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let input_schema = e.get("inputSchema").cloned().unwrap_or_else(|| json!({}));
+            Some(McpTool {
+                name,
+                description,
+                input_schema,
+                annotations: ToolAnnotations::from_tool_entry(e),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,26 +261,33 @@ mod tests {
             r#"{"tools":[{"name":"read_file","description":"Read a file","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}},{"name":"list_directory","description":"List a directory","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}}]}"#,
         )
         .unwrap();
-        let tools: Vec<McpTool> = result["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|e| {
-                Some(McpTool {
-                    name: e.get("name")?.as_str()?.to_string(),
-                    description: e
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    input_schema: e.get("inputSchema").cloned().unwrap_or_else(|| json!({})),
-                })
-            })
-            .collect();
+        let tools = parse_tools(&result);
         assert_eq!(tools.len(), 2);
         assert_eq!(tools[0].name, "read_file");
         assert_eq!(tools[1].name, "list_directory");
         assert!(tools[0].input_schema["properties"]["path"].is_object());
+    }
+
+    #[test]
+    fn list_tools_keeps_the_annotations_sre_mcp_advertises() {
+        // The shape `sre-mcp` emits (sre/src/mcp/server.rs `tools_list`).
+        let result: Value = serde_json::from_str(
+            r#"{"tools":[
+              {"name":"prometheus_query","description":"q","inputSchema":{"type":"object"},
+               "annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true},
+               "_meta":{"sre-core/side_effect":"read_only","sre-core/integration":"prometheus"}},
+              {"name":"argocd_sync","description":"s","inputSchema":{"type":"object"},
+               "annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}},
+              {"name":"legacy","description":"none declared","inputSchema":{"type":"object"}}]}"#,
+        )
+        .unwrap();
+        let tools = parse_tools(&result);
+        assert_eq!(tools.len(), 3);
+        let class = |i: usize| crate::tool_annotations::classify(tools[i].annotations.as_ref());
+        assert_eq!(class(0), crate::tool_annotations::GateClass::ReadOnly);
+        assert_eq!(class(1), crate::tool_annotations::GateClass::Destructive);
+        assert_eq!(class(2), crate::tool_annotations::GateClass::Write);
+        assert!(tools[2].annotations.is_none());
     }
 
     /// End-to-end against a REAL MCP server over stdio — the reference
