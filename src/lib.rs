@@ -17,6 +17,7 @@ pub mod mcp_config;
 pub mod outbox_driver;
 pub mod privacy;
 mod record_log;
+pub mod scope;
 pub mod task_bus;
 pub mod task_bus_outbox;
 pub mod telos_gate;
