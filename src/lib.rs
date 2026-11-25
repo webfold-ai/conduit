@@ -14,6 +14,7 @@ pub mod gated_queue;
 pub mod hcom;
 pub mod hooks;
 pub mod mcp_config;
+pub mod meter;
 pub mod outbox_driver;
 pub mod privacy;
 mod record_log;
