@@ -59,6 +59,7 @@ Admin API:
 - `POST /v1/admin/memberships` with `{tenant_id, member_id, role, tool_ids}`; delete with `DELETE /v1/admin/memberships/{tenant}/{member}`.
 - `POST /v1/admin/cli` with a `CliTool` JSON object; `DELETE /v1/admin/cli/{id}`.
 - `POST /v1/skills` with `{name, description, content, tenant_id}`; `DELETE /v1/skills/{name}`.
+- The coordination bus (`conduit::hcom`), service-token auth: `POST /v1/hcom/events` with `{session_id, agent_id, kind, body}` (body up to 64 KiB; a write that cannot be made is a 500, never a 200) and `GET /v1/hcom/events?after=<n>&kind=&session_id=&limit=` (no `after`: the last `limit` events; with it, a resumable page and the `next` position to pass back). There are no `/api/v1/hcom/*` routes.
 - `POST /v1/admin/credentials/{tenant}/{name}` with `{"value":"..."}`; use `_shared` for a shared provider key. `DELETE` the same path to revoke it.
 
 Internal read/call API:
