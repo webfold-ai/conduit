@@ -61,6 +61,29 @@ pub trait Accounts: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Option<(Scope, RequestAttrs)>> + Send + 'a>>;
 }
 
+/// The operator's configured accounts, read straight off the `Authorization`
+/// header. `StaticAccounts` hashes every token at load and compares in constant
+/// time; an absent, malformed or unknown credential all resolve to `None`, which
+/// the handlers answer with `401` — never with an anonymous scope.
+impl Accounts for crate::accounts::StaticAccounts {
+    fn resolve<'a>(
+        &'a self,
+        req: &'a Request,
+    ) -> Pin<Box<dyn Future<Output = Option<(Scope, RequestAttrs)>> + Send + 'a>> {
+        let header = req
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok());
+        let resolved = match crate::accounts::Authorization::parse(header) {
+            Some(crate::accounts::Authorization::Bearer(token)) => self
+                .resolve_token(&token)
+                .map(|account| (account.scope(), account.attrs())),
+            _ => None,
+        };
+        Box::pin(async move { resolved })
+    }
+}
+
 /// Per-tenant usage, folded as events land. The same map is the idempotency
 /// store: an id that was recorded once is a `Duplicate`, not a second charge.
 #[derive(Default, Debug)]
@@ -639,6 +662,50 @@ mod tests {
         assert_ne!(resp.status, StatusCode::OK);
         assert_eq!(g.store.lock().unwrap().recorded_rows(), 0);
         assert_eq!(up.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_bearer_token_from_the_accounts_file_authenticates_the_call() {
+        let accounts = Arc::new(
+            crate::accounts::StaticAccounts::from_json(
+                r#"{"accounts":[{"token":"tok-1","tenant":"acme","user":"clay","agent":"intent-1",
+                     "roles":["chat:invoke","usage:read"]}]}"#,
+            )
+            .unwrap(),
+        );
+        let up = FakeUpstream::new(1_000_000, 0);
+        let g = Arc::new(Gateway {
+            card: card(),
+            rows: vec![ModelRow::new("m", "chat", 0, None)],
+            policy: policy(),
+            upstream: up.clone() as Arc<dyn Upstream>,
+            accounts,
+            store: Mutex::new(MeteringStore::default()),
+            allow_byok: false,
+            allow_byo_inference: false,
+        });
+        let ok = g
+            .handle(chat_req(&[("authorization", "Bearer tok-1")]))
+            .await;
+        assert_eq!(ok.status, StatusCode::OK);
+        assert_eq!(body_json(&ok)["conduit"]["billable_micros"], 1_000_000);
+
+        // The same request with a wrong token, and with no token at all.
+        for headers in [
+            vec![("x-request-id", "req-1"), ("authorization", "Bearer wrong")],
+            vec![("x-request-id", "req-1")],
+            vec![("x-request-id", "req-1"), ("authorization", "Basic dXNlcjpwYXNz")],
+        ] {
+            let resp = g
+                .handle(post(
+                    "/v1/chat/completions",
+                    r#"{"model":"m","messages":[]}"#,
+                    &headers,
+                ))
+                .await;
+            assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "{headers:?}");
+            assert_eq!(body_json(&resp)["error"]["code"], "unauthenticated");
+        }
     }
 
     #[tokio::test]

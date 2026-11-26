@@ -115,6 +115,8 @@ telos-policy = { git = "https://github.com/webfold-ai/telos", rev = "c9c2c0f9a89
 # `publish = false` (DEP-1: no path dependencies leaving the repository).
 servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
 servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+servelet-h1 = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+servelet-client = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }

@@ -3,6 +3,7 @@
 //! currently implements the MCP client + upstream federation slice of it.
 
 pub mod a2a;
+pub mod accounts;
 pub mod agent_loop_dispatch;
 pub mod agent_skill;
 pub mod artifact;
