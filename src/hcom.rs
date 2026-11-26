@@ -889,15 +889,29 @@ fn import_into(lake: &mut Lake, legacy_kvlog: &Path) -> io::Result<ImportReport>
 /// marks the task with that id done — the old bus was the queue, and raw
 /// task events written this way must keep working.
 pub fn append_hcom_event(session_id: &str, agent_id: &str, kind: &str, body: &str) {
+    if let Err(e) = try_append_hcom_event(session_id, agent_id, kind, body) {
+        eprintln!("[hcom] append_hcom_event({session_id}, {kind}) failed: {e}");
+    }
+}
+
+/// [`append_hcom_event`] that reports a failure instead of printing it, for a caller that must tell its own caller
+/// (an HTTP route answers 500, never 200, when the event was not written).
+///
+/// # Errors
+/// Opening the lake or appending to the bus log failed.
+pub fn try_append_hcom_event(
+    session_id: &str,
+    agent_id: &str,
+    kind: &str,
+    body: &str,
+) -> io::Result<()> {
     let ev = HcomEvent {
         session_id: session_id.to_owned(),
         kind: kind.to_owned(),
         agent_id: agent_id.to_owned(),
         body: body.to_owned(),
     };
-    if let Err(e) = with_lake(|lake| lake.ingest(&ev, now_secs())) {
-        eprintln!("[hcom] append_hcom_event({session_id}, {kind}) failed: {e}");
-    }
+    with_lake(|lake| lake.ingest(&ev, now_secs()))
 }
 
 /// Bus events from position `from` on (positions count distinct events in

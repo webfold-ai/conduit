@@ -3102,6 +3102,8 @@ async fn main() {
         )
         .route("/v1/skills", get(list_skills).post(skill_register))
         .route("/v1/skills/{name}", get(skill_get).delete(skill_remove))
+        // The coordination bus: append an event, read it back
+        .route("/v1/hcom/events", post(hcom_append).get(hcom_read))
         // Artifact server (Plannotator-compatible) - backed by conduit::artifact
         .route("/v1/artifacts/capabilities", get(artifact_capabilities))
         .route(
@@ -3152,6 +3154,100 @@ async fn main() {
     // ============================================================================
     // Artifact server handlers (Plannotator-compatible, backed by kleis::kvlog)
     // ============================================================================
+
+    // ============================================================================
+    // hcom bus over HTTP: append an event, read the bus. Service-token auth, like the artifact routes.
+    // ============================================================================
+
+    /// The most one event body may carry. A bigger body is a 413, not a truncated event.
+    const HCOM_MAX_BODY_BYTES: usize = 64 * 1024;
+    const HCOM_MAX_LIMIT: usize = 1000;
+
+    #[derive(Deserialize)]
+    struct HcomAppend {
+        session_id: String,
+        agent_id: String,
+        kind: String,
+        body: String,
+    }
+
+    async fn hcom_append(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Json(ev): Json<HcomAppend>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        for (name, v) in [("session_id", &ev.session_id), ("agent_id", &ev.agent_id), ("kind", &ev.kind)] {
+            if v.trim().is_empty() {
+                return Err(error(StatusCode::BAD_REQUEST, format!("`{name}` cannot be empty")));
+            }
+        }
+        if ev.body.len() > HCOM_MAX_BODY_BYTES {
+            return Err(error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("`body` is {} bytes; the limit is {HCOM_MAX_BODY_BYTES}", ev.body.len()),
+            ));
+        }
+        // The lake takes a lock and writes a file: keep it off the async workers.
+        let next = tokio::task::spawn_blocking(move || {
+            conduit::hcom::try_append_hcom_event(&ev.session_id, &ev.agent_id, &ev.kind, &ev.body)?;
+            conduit::hcom::hcom_events_since(usize::MAX).map(|(_, next)| next)
+        })
+        .await
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom append task failed: {e}")))?
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom append failed: {e}")))?;
+        Ok(Json(json!({"appended": true, "next": next})))
+    }
+
+    #[derive(Deserialize)]
+    struct HcomRead {
+        /// Events from this bus position on (the `next` of an earlier read). Absent: the last `limit` events.
+        after: Option<usize>,
+        kind: Option<String>,
+        session_id: Option<String>,
+        limit: Option<usize>,
+    }
+
+    async fn hcom_read(
+        State(state): State<AppState>,
+        headers: HeaderMap,
+        Query(q): Query<HcomRead>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        if !authorized(&headers, &state.service_token) {
+            return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        let limit = q.limit.unwrap_or(100).clamp(1, HCOM_MAX_LIMIT);
+        let from = q.after.unwrap_or(0);
+        let tail = q.after.is_none();
+        let (events, next) = tokio::task::spawn_blocking(move || conduit::hcom::hcom_events_since(from))
+            .await
+            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom read task failed: {e}")))?
+            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom read failed: {e}")))?;
+        let mut rows: Vec<Value> = events
+            .into_iter()
+            .enumerate()
+            .filter(|(_, e)| q.kind.as_deref().is_none_or(|k| e.kind == k))
+            .filter(|(_, e)| q.session_id.as_deref().is_none_or(|s| e.session_id == s))
+            .map(|(i, e)| {
+                json!({"position": from + i, "session_id": e.session_id, "agent_id": e.agent_id, "kind": e.kind, "body": e.body})
+            })
+            .collect();
+        if tail {
+            let skip = rows.len().saturating_sub(limit);
+            rows.drain(..skip);
+        } else {
+            rows.truncate(limit);
+        }
+        // An incremental read that stopped at the limit resumes after its last row, not at the end of the bus.
+        let resume = if tail || rows.len() < limit {
+            next
+        } else {
+            rows.last().and_then(|r| r["position"].as_u64()).map_or(next, |p| p as usize + 1)
+        };
+        Ok(Json(json!({"events": rows, "next": resume})))
+    }
 
     async fn artifact_capabilities(
         headers: HeaderMap,
