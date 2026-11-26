@@ -79,7 +79,8 @@ a2a-protocol-types = "0.14"
 
 # taskbus-outbox — the pure, std-only core of an idempotent Operately
 # mirror (token-embedded, lookup-before-create, replay-safe outbox).
-# Lives in its own crate with its own [workspace] table (members = [])
+# Lives in its own crate with its own [workspace] table (exclude = ["tools/localinfer"]
+members = [])
 # so it can be tested on its own. The async adapter at
 # src/task_bus_outbox.rs drives this core over TaskProvider from a durable
 # iotadb-log outbox; its fault-injection tests are in

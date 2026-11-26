@@ -1,0 +1,21 @@
+[package]
+name = "localinfer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+candle-core = "0.8"
+candle-nn = "0.8"
+candle-transformers = "0.8"
+tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+servelet-h1 = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+
+# Its own workspace root: keeps candle (and its ~250 crates) out of conduit's
+# build, while the source still lives beside the leg it serves.
+[workspace]
