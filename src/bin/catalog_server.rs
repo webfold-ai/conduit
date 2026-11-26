@@ -3205,6 +3205,7 @@ async fn main() {
     struct HcomRead {
         /// Events from this bus position on (the `next` of an earlier read). Absent: the last `limit` events.
         after: Option<usize>,
+        /// Exact kind, or a prefix when it ends in `*` (`session.*`).
         kind: Option<String>,
         session_id: Option<String>,
         limit: Option<usize>,
@@ -3228,7 +3229,7 @@ async fn main() {
         let mut rows: Vec<Value> = events
             .into_iter()
             .enumerate()
-            .filter(|(_, e)| q.kind.as_deref().is_none_or(|k| e.kind == k))
+            .filter(|(_, e)| q.kind.as_deref().is_none_or(|k| k.strip_suffix('*').map_or(e.kind == k, |p| e.kind.starts_with(p))))
             .filter(|(_, e)| q.session_id.as_deref().is_none_or(|s| e.session_id == s))
             .map(|(i, e)| {
                 json!({"position": from + i, "session_id": e.session_id, "agent_id": e.agent_id, "kind": e.kind, "body": e.body})

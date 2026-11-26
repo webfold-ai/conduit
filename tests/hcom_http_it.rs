@@ -105,6 +105,16 @@ async fn an_appended_event_is_read_back_filtered_and_resumable() {
     let bodies: Vec<&str> = r["events"].as_array().unwrap().iter().map(|e| e["body"].as_str().unwrap()).collect();
     assert_eq!(bodies, ["event 4", "other session"], "{r}");
 
+    // a trailing `*` is a prefix
+    s.append(Some(SERVICE), ev("s3", "session.start", "a")).await;
+    s.append(Some(SERVICE), ev("s3", "session.end", "b")).await;
+    s.append(Some(SERVICE), ev("s3", "sessions", "not a session.* kind")).await;
+    let (_, r) = s.read(Some(SERVICE), "kind=session.*&session_id=s3").await;
+    let kinds: Vec<&str> = r["events"].as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["session.start", "session.end"], "{r}");
+    let (_, r) = s.read(Some(SERVICE), "kind=session.start&session_id=s3").await;
+    assert_eq!(r["events"].as_array().unwrap().len(), 1, "an exact kind stays exact: {r}");
+
     // filters
     let (_, r) = s.read(Some(SERVICE), "kind=alert").await;
     assert_eq!(r["events"].as_array().unwrap().len(), 2, "{r}");
@@ -124,7 +134,7 @@ async fn an_appended_event_is_read_back_filtered_and_resumable() {
         seen.extend(rows.iter().map(|e| e["position"].as_u64().unwrap()));
         after = r["next"].as_u64().unwrap() as usize;
     }
-    assert_eq!(seen, [0, 1, 2, 3, 4, 5], "every event exactly once");
+    assert_eq!(seen, (0..9).collect::<Vec<u64>>(), "every event exactly once");
 }
 
 #[tokio::test]
