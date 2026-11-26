@@ -1,108 +1,102 @@
-use anyhow::{Context, Result};
-use candle_core::{DType, Device, Tensor};
-use candle_transformers::models::qwen2::{Config as Qwen2Config, ModelForCausalLM};
-use tokenizers::Tokenizer;
-
-fn argmax(v: &[f32]) -> usize {
-    let mut best = 0usize;
-    let mut best_v = f32::NEG_INFINITY;
-    for (i, x) in v.iter().enumerate() {
-        if *x > best_v {
-            best_v = *x;
-            best = i;
-        }
-    }
-    best
-}
+//! One-shot generation and the server, over **apeiron**.
+//!
+//! ```sh
+//! localinfer <model.gguf> <tokenizer.json> "prompt" [n]      # one shot
+//! localinfer --serve <model.gguf> <tokenizer.json> [addr]    # OpenAI-compatible
+//! ```
+//!
+//! Exit code carries the outcome: 0 success, 2 usage, 1 generation failure.
 
 mod server;
 
-fn main() -> Result<()> {
-    let dir = std::env::args()
-        .nth(1)
-        .context("usage: localinfer <model_dir> [prompt] [max_new_tokens] | localinfer --serve <model_dir> [addr]")?;
+use std::process::ExitCode;
 
-    // `--serve` turns the CLI into an OpenAI-compatible server. Two modes in one
-    // binary because they load the same weights and the difference is a loop.
-    if dir == "--serve" {
-        let model_dir = std::env::args().nth(2).context("usage: localinfer --serve <model_dir> [addr]")?;
-        let addr = std::env::args().nth(3).unwrap_or_else(|| "127.0.0.1:8135".to_string());
-        let engine = std::sync::Arc::new(server::Engine::load(std::path::Path::new(&model_dir), 24)?);
-        let rt = tokio::runtime::Runtime::new()?;
-        eprintln!("localinfer serving {model_dir} on {addr}");
-        return rt.block_on(server::serve(addr, engine));
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage:\n  localinfer <model.gguf> <tokenizer.json> [prompt] [n]\n  \
+         localinfer --serve <model.gguf> <tokenizer.json> [addr]"
+    );
+    ExitCode::from(2)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        return usage();
     }
-
-    let prompt = std::env::args()
-        .nth(2)
-        .unwrap_or_else(|| "Say hello in five words.".to_string());
-    let max_new: usize = std::env::args()
-        .nth(3)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(12);
-
-    let path = std::path::Path::new(&dir);
-    let dev = Device::Cpu;
-    let cfg: Qwen2Config =
-        serde_json::from_str(&std::fs::read_to_string(path.join("config.json"))?)?;
-
-    // f32 on CPU: the weights are safetensors already, and the point of this run
-    // is a real token count through a real model, not throughput.
-    let vb = unsafe {
-        candle_nn::VarBuilder::from_mmaped_safetensors(
-            &[path.join("model.safetensors")],
-            DType::F32,
-            &dev,
-        )?
+    let result = if args[0] == "--serve" {
+        let (Some(gguf), Some(tokenizer_json)) = (args.get(1), args.get(2)) else {
+            return usage();
+        };
+        let addr = args
+            .get(3)
+            .cloned()
+            .unwrap_or_else(|| "127.0.0.1:8135".to_string());
+        serve(gguf, tokenizer_json, addr)
+    } else {
+        let Some(gguf) = args.first() else {
+            return usage();
+        };
+        let Some(tokenizer_json) = args.get(1) else {
+            return usage();
+        };
+        let prompt = args
+            .get(2)
+            .cloned()
+            .unwrap_or_else(|| "Say hi.".to_string());
+        let n: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(16);
+        oneshot(gguf, tokenizer_json, prompt, n)
     };
-    let mut model = ModelForCausalLM::new(&cfg, vb)?;
-    let tok = Tokenizer::from_file(path.join("tokenizer.json")).map_err(anyhow::Error::msg)?;
-
-    let enc = tok.encode(prompt.as_str(), true).map_err(anyhow::Error::msg)?;
-    let ids = enc.get_ids().to_vec();
-    let prompt_tokens = ids.len();
-
-    // `eos_token_id` lives in tokenizer_config.json, not in config.json.
-    let eos: u32 = std::fs::read_to_string(path.join("tokenizer_config.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("eos_token").and_then(|e| e.as_str().map(str::to_string)))
-        .and_then(|s| tok.token_to_id(&s))
-        .unwrap_or(u32::MAX);
-
-    let mut all = ids.clone();
-    let mut logits = model.forward(&Tensor::new(&ids[..], &dev)?.unsqueeze(0)?, 0)?;
-    let mut completion_tokens = 0usize;
-
-    for _ in 0..max_new {
-        let squeezed = logits.squeeze(0)?;
-        let last = squeezed.get(squeezed.dim(0)? - 1)?;
-        let scores = last.to_vec1::<f32>()?;
-        let next = argmax(&scores) as u32;
-        all.push(next);
-        completion_tokens += 1;
-        // Qwen2's config does not carry the token ids; the model does.
-        if next == eos {
-            break;
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("localinfer: {e}");
+            ExitCode::FAILURE
         }
-        logits = model.forward(&Tensor::new(&[next], &dev)?.unsqueeze(0)?, all.len() - 1)?;
     }
+}
 
-    let text = tok
-        .decode(&all[prompt_tokens..], true)
-        .map_err(anyhow::Error::msg)?;
+fn oneshot(
+    gguf: &str,
+    tokenizer_json: &str,
+    prompt: String,
+    n: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let state = server::EngineState::open(gguf, tokenizer_json, "apeiron-local")?;
+    let body = server::ChatBody {
+        model: "apeiron-local".into(),
+        messages: vec![server::ChatMessage {
+            role: "user".into(),
+            content: prompt.clone(),
+        }],
+        max_tokens: Some(n),
+    };
+    let started = std::time::Instant::now();
+    let (text, prompt_tokens, completion_tokens) = state.complete(&body, n)?;
     println!(
         "{}",
         serde_json::json!({
-            "model_dir": dir,
             "prompt": prompt,
             "text": text,
+            "elapsed_ms": started.elapsed().as_millis(),
             "usage": {
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "total_tokens": prompt_tokens + completion_tokens
-            }
+            },
+            "served_by": "apeiron/q8act-cpu"
         })
     );
     Ok(())
+}
+
+fn serve(
+    gguf: &str,
+    tokenizer_json: &str,
+    addr: String,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let state = std::sync::Arc::new(server::EngineState::open(gguf, tokenizer_json, "apeiron-local")?);
+    eprintln!("localinfer serving {gguf} on {addr} (apeiron, q8act)");
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(server::serve(addr, state)).map_err(|e| e.into())
 }
