@@ -1,50 +1,47 @@
-# localinfer — a real local model server for conduit's `Own` leg
+# localinfer — apeiron serving the `Own` leg
 
 conduit's gateway has two upstream legs. The rented leg talks to a provider; the
-`Own` leg talks to **our own inference**, which is webtrainer / apeiron /
-modelfold behind `ai-gateway`. This tool is the smallest real thing that leg can
-be pointed at: Qwen2.5-0.5B on candle, served on `servelet`, OpenAI-compatible.
+`Own` leg talks to **our own inference** — webtrainer / apeiron / modelfold behind
+`ai-gateway`. This is the smallest real thing that leg can be pointed at:
+**apeiron on a GGUF**, served on `servelet`, OpenAI-compatible.
+
+No candle, no llama.cpp. `apeiron::engine::loader::Engine` runs the model on the
+int8-activation kernel and stops at end-of-turn; `apeiron::format::bpe::Bpe`
+tokenizes.
 
 ```sh
-# one shot, prints the completion and the model's own token counts
-cargo run --release -- /home/ctown/models/qwen25-05b "Say hi" 8
-# {"text":" to your friends and family with this fun","usage":{"prompt_tokens":2,"completion_tokens":8,...}}
+# one shot
+localinfer <model.gguf> <tokenizer.json> "Reply with one word: pong" 6
+# {"text":"Pong!","elapsed_ms":1223,"usage":{"prompt_tokens":25,"completion_tokens":3,...},
+#  "served_by":"apeiron/q8act-cpu"}
 
 # as a server on the shape conduit speaks
-cargo run --release -- --serve /home/ctown/models/qwen25-05b 127.0.0.1:8135
-
-CONDUIT_LOCAL_UPSTREAM=http://127.0.0.1:8135/v1 \
-CONDUIT_LOCAL_MODELS=modelfold-local conduit ...
+localinfer --serve <model.gguf> <tokenizer.json> 127.0.0.1:8137
+CONDUIT_LOCAL_UPSTREAM=http://127.0.0.1:8137/v1 CONDUIT_LOCAL_MODELS=modelfold-local …
 ```
 
-`/home/ctown/models/qwen25-05b` is safetensors + `config.json` + `tokenizer.json`,
-which is what candle loads; no GGUF and no llama.cpp anywhere in this path.
+## Measured, same machine, same prompt, Qwen2.5-0.5B-Instruct
 
-## Measured
+| | apeiron q8act | candle f32 |
+|---|---|---|
+| peak RSS | **606 MiB** | 2.9 GiB |
+| load + reply | **1.49 s** (3 tokens) | 6.45 s (8 tokens) |
+| decode | 16.76 tok/s | ~16 tok/s |
+| through conduit | 25 in / 3 out → 3 µ$ billable, cost 0, margin 3 | — |
 
-| | |
-|---|---|
-| load + 8 tokens, cold CLI | 6.45 s wall, 2.9 GiB peak RSS |
-| 25 prompt + 4 completion tokens, warm server | ~1.4 s |
-| through conduit, resold | 25 in / 4 out → **3 µ$ billable, 0 cost, 3 µ$ margin** |
+The candle column is kept only as the number that was replaced: the same model,
+the same machine, four times the memory and four times the cold start, for no
+gain in tokens per second.
 
-## Two candle 0.8.4 defects this had to work around, both measured
+## What was a defect worth recording
 
-1. **The KV cache is appended on every `forward` regardless of `seqlen_offset`.**
-   Decoding one token at a time with `offset = len-1` therefore fails on the
-   second step with `broadcast_add lhs [1,14,25,101] rhs [1,1,25,25]`: the cache
-   has grown, the square causal mask (built from `seq_len` alone) has not.
-2. **`ModelForCausalLM::clear_kv_cache()` between requests is not enough** —
-   within one request each step still appends. The code clears the cache
-   *per step* and re-feeds the whole sequence at `offset = 0`. That is O(n²) in
-   tokens and completely fine for a 20–64 token reply, and it is the only shape
-   the two rules above accept.
-
-Also: `config.json` for Qwen2 does not carry the token ids, so `eos` is read from
-`tokenizer_config.json`'s `eos_token` and resolved through the tokenizer.
+The candle path needed two workarounds for KV-cache/mask mismatches
+(`broadcast_add lhs [1,14,25,101] rhs [1,1,25,25]`). apeiron has neither problem:
+`engine.state(n)` reserves the positions, `prefill_state` consumes the prompt,
+`next_token_state` advances one token, and the state is per-request by
+construction. Deleting candle deleted both workarounds.
 
 ## Not claimed
 
-Greedy decoding, f32, one generation at a time behind a mutex. This is a working
-inference path to prove the `Own` leg end to end; it is not a fast server, and
-its throughput numbers would be meaningless beside a batched runtime.
+Greedy decoding, one generation at a time behind a mutex, CPU only. It is a
+working inference path with real token counts, not a fast server.
