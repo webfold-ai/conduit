@@ -149,7 +149,13 @@ pub struct Gateway {
     pub card: RateCard,
     pub rows: Vec<ModelRow>,
     pub policy: Vec<Rule>,
+    /// The rented-provider leg (platform keys).
     pub upstream: Arc<dyn Upstream>,
+    /// Our own inference stack — `ai-gateway` in front of webtrainer / apeiron /
+    /// modelfold. `None` means this deployment serves no local models, and a
+    /// dispatch that resolves to `KeySource::Own` is refused rather than sent to
+    /// a provider we would then pay for.
+    pub local_upstream: Option<Arc<dyn Upstream>>,
     pub accounts: Arc<dyn Accounts>,
     pub store: Mutex<MeteringStore>,
     /// Does this deployment offer BYOK? A self-hosted operator turns it on; the
@@ -243,8 +249,20 @@ impl Gateway {
         };
 
         // Only now is anything sent upstream: permitted, priced and attributable.
-        let completion = match self
-            .upstream
+        // Which upstream is decided by the key source policy chose, so a local
+        // model never leaves for a rented provider by accident.
+        let upstream: &Arc<dyn Upstream> = match dispatch.keys {
+            KeySource::Own => match self.local_upstream.as_ref() {
+                Some(u) => u,
+                None => {
+                    return refuse(GatewayError::Forbidden {
+                        code: "local_inference_not_configured",
+                    })
+                }
+            },
+            _ => &self.upstream,
+        };
+        let completion = match upstream
             .complete(&dispatch.model, dispatch.keys, req.body.clone())
             .await
         {
@@ -474,6 +492,7 @@ mod tests {
             rows: vec![ModelRow::new("m", "chat", 0, None)],
             policy: policy(),
             upstream: upstream as Arc<dyn Upstream>,
+            local_upstream: None,
             accounts: Arc::new(FixedAccounts(Some((scope(), RequestAttrs::default())))),
             store: Mutex::new(MeteringStore::default()),
             allow_byok,
@@ -561,6 +580,7 @@ mod tests {
             rows: vec![ModelRow::new("m", "chat", 0, None)],
             policy: policy(),
             upstream: up.clone() as Arc<dyn Upstream>,
+            local_upstream: None,
             accounts: Arc::new(FixedAccounts(None)),
             store: Mutex::new(MeteringStore::default()),
             allow_byok: false,
@@ -679,6 +699,7 @@ mod tests {
             rows: vec![ModelRow::new("m", "chat", 0, None)],
             policy: policy(),
             upstream: up.clone() as Arc<dyn Upstream>,
+            local_upstream: None,
             accounts,
             store: Mutex::new(MeteringStore::default()),
             allow_byok: false,
@@ -706,6 +727,102 @@ mod tests {
             assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "{headers:?}");
             assert_eq!(body_json(&resp)["error"]["code"], "unauthenticated");
         }
+    }
+
+    #[tokio::test]
+    async fn a_local_model_goes_to_the_local_upstream_and_costs_us_nothing() {
+        // Two upstreams: the rented provider must never be called for a local
+        // model, and the local one must never be used for a rented model.
+        let remote = FakeUpstream::new(1, 1);
+        let local = FakeUpstream::new(1_000_000, 1_000_000);
+        let mut card = card();
+        card = card.with(
+            "modelfold-local",
+            crate::meter::Rate {
+                input_micros_per_mtok: 50_000,
+                output_micros_per_mtok: 80_000,
+                provider_input_micros_per_mtok: 0,
+                provider_output_micros_per_mtok: 0,
+            },
+        );
+        let g = Arc::new(Gateway {
+            card,
+            rows: vec![
+                ModelRow::new("m", "chat", 0, None),
+                ModelRow::local("modelfold-local", "chat"),
+            ],
+            policy: policy(),
+            upstream: remote.clone() as Arc<dyn Upstream>,
+            local_upstream: Some(local.clone() as Arc<dyn Upstream>),
+            accounts: Arc::new(FixedAccounts(Some((scope(), RequestAttrs::default())))),
+            store: Mutex::new(MeteringStore::default()),
+            allow_byok: false,
+            allow_byo_inference: false,
+        });
+
+        let resp = g
+            .handle(post(
+                "/v1/chat/completions",
+                r#"{"model":"modelfold-local","messages":[{"role":"user","content":"hi"}]}"#,
+                &[("x-request-id", "local-1")],
+            ))
+            .await;
+        assert_eq!(resp.status, StatusCode::OK);
+        assert_eq!(local.calls(), 1, "our own stack served it");
+        assert_eq!(remote.calls(), 0, "no rented provider was touched");
+        // 1M in at $0.05 + 1M out at $0.08 = 130_000 micros, all margin.
+        let j = body_json(&resp);
+        assert_eq!(j["conduit"]["billable_micros"], 130_000);
+        let t = g.store.lock().unwrap().for_tenant("acme");
+        assert_eq!(t.billable_micros, 130_000);
+        assert_eq!(t.cost_micros, 0, "nothing is owed to a provider");
+        assert_eq!(t.margin_micros, 130_000, "the whole line is ours");
+
+        // And a rented model still goes the other way.
+        let resp = g.handle(chat_req(&[])).await;
+        assert_eq!(resp.status, StatusCode::OK);
+        assert_eq!(remote.calls(), 1);
+        assert_eq!(local.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_local_model_with_no_local_upstream_is_refused() {
+        let remote = FakeUpstream::new(1, 1);
+        let mut card = card();
+        card = card.with(
+            "modelfold-local",
+            crate::meter::Rate {
+                input_micros_per_mtok: 50_000,
+                output_micros_per_mtok: 80_000,
+                provider_input_micros_per_mtok: 0,
+                provider_output_micros_per_mtok: 0,
+            },
+        );
+        let g = Arc::new(Gateway {
+            card,
+            rows: vec![ModelRow::local("modelfold-local", "chat")],
+            policy: policy(),
+            upstream: remote.clone() as Arc<dyn Upstream>,
+            local_upstream: None,
+            accounts: Arc::new(FixedAccounts(Some((scope(), RequestAttrs::default())))),
+            store: Mutex::new(MeteringStore::default()),
+            allow_byok: false,
+            allow_byo_inference: false,
+        });
+        let resp = g
+            .handle(post(
+                "/v1/chat/completions",
+                r#"{"model":"modelfold-local","messages":[]}"#,
+                &[("x-request-id", "local-2")],
+            ))
+            .await;
+        assert_eq!(resp.status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body_json(&resp)["error"]["code"],
+            "local_inference_not_configured"
+        );
+        assert_eq!(remote.calls(), 0, "it must not fall back to a paid provider");
+        assert_eq!(g.store.lock().unwrap().recorded_rows(), 0);
     }
 
     #[tokio::test]
