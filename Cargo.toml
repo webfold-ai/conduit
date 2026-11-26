@@ -79,9 +79,8 @@ a2a-protocol-types = "0.14"
 
 # taskbus-outbox — the pure, std-only core of an idempotent Operately
 # mirror (token-embedded, lookup-before-create, replay-safe outbox).
-# Lives in its own crate with its own [workspace] table (exclude = ["tools/localinfer"]
-members = [])
-# so it can be tested on its own. The async adapter at
+# Lives in its own crate with its own `[workspace]` table so it can be tested on
+# its own. The async adapter at
 # src/task_bus_outbox.rs drives this core over TaskProvider from a durable
 # iotadb-log outbox; its fault-injection tests are in
 # src/task_bus_outbox/tests.rs.
@@ -117,7 +116,9 @@ telos-policy = { git = "https://github.com/webfold-ai/telos", rev = "c9c2c0f9a89
 servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
 servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
 servelet-h1 = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
-servelet-client = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+# `tls`: the client is plaintext-only by default (servelet's rule 6 — weight is
+# a feature). A rented provider is an https endpoint, so the gateway turns it on.
+servelet-client = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997", features = ["tls"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
