@@ -107,6 +107,15 @@ iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "d3b8214895e5
 # the receipt persistence that dependency exists for.
 telos-policy = { git = "https://github.com/webfold-ai/telos", rev = "c9c2c0f9a89ec5434ff57b1e0c90f6fa6f099e07" }
 
+# The in-house HTTP stack. `servelet` is what webfold already serves on: core
+# request/response types, a router, h1/h2 framing and an outbound client. Adding
+# axum for the gateway would have meant a second server stack in one process and
+# a second set of types to convert at every boundary, so the gateway binds to
+# servelet instead. Git dependency at a pinned rev because servelet is
+# `publish = false` (DEP-1: no path dependencies leaving the repository).
+servelet-core = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+servelet-router = { git = "https://github.com/webfold-ai/servelet", rev = "88747089a97960e953e4135eec1518843c83b997" }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
 
@@ -116,3 +125,4 @@ default = []
 # Pure serde types: the module mentions memoryfold only in docs, so enabling this
 # adds no dependency.
 tree-search = []
+
