@@ -103,9 +103,14 @@ impl RateCard {
             provider_output_micros_per_mtok: co,
         };
         Self::default()
-            // Prices are placeholders in provider units; the card is data and
-            // is replaced per deployment without a code change.
-            .with("deepseek-v4.1-flash", r(140_000, 280_000))
+            // Real listed provider prices, micro-dollars per million tokens, read
+            // from the provider's own model list rather than estimated:
+            //   deepseek/deepseek-v4.1-flash  $0.050 in / $0.150 out
+            //   (OpenRouter model list, 2026-11-25)
+            // The 25% markup below is then applied to both legs, and the
+            // `margin_bps` test asserts it stays exact if either number moves.
+            .with("deepseek/deepseek-v4.1-flash", r(50_000, 150_000))
+            // Kept for the local leg's pricing comparison; served from our stack.
             .with("minimax-m2", r(300_000, 1_200_000))
             .with("gpt-5.1-mini", r(250_000, 2_000_000))
             // Served by our own inference stack: no provider cost at all.
@@ -611,7 +616,7 @@ mod tests {
     #[test]
     fn hosted_default_card_prices_the_test_models_and_marks_up() {
         let card = RateCard::hosted_default();
-        for m in ["deepseek-v4.1-flash", "minimax-m2", "gpt-5.1-mini"] {
+        for m in ["deepseek/deepseek-v4.1-flash", "minimax-m2", "gpt-5.1-mini"] {
             assert!(card.models.contains_key(m), "{m} not priced");
             assert_eq!(card.models[m].margin_bps(), 2_500);
         }
