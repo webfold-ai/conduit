@@ -12,6 +12,8 @@
 //! | `CONDUIT_ALLOW_BYOK` | `1` to offer BYOK | off |
 //! | `CONDUIT_ALLOW_BYO_INFERENCE` | `1` to offer bring-your-own-inference | off |
 //! | `CONDUIT_MODELS` | comma-separated model ids to serve | required |
+//! | `CONDUIT_LOCAL_MODELS` | comma-separated ids served by our own stack | none |
+//! | `CONDUIT_LOCAL_UPSTREAM` | base URL of `ai-gateway` (our inference) | required if any local model |
 //!
 //! The upstream leg is `servelet-client`, the server leg `servelet-h1`, and the
 //! routes are the same `servelet-router::Router` the tests dispatch through — so
@@ -59,17 +61,28 @@ impl Upstream for HttpUpstream {
             // on, and the platform credential is the only one this process
             // holds; a tenant key arrives per-request in the deployment's
             // credential store, never through this struct.
-            if keys != KeySource::Platform {
-                return Err(GatewayError::Forbidden {
-                    code: "tenant_credential_not_configured",
-                });
-            }
+            // Platform keys are this process's credential; `Own` is our own
+            // inference stack, which needs no credential at all. A tenant key or
+            // endpoint arrives from the deployment's credential store, which is
+            // not wired yet, so it is refused rather than sent unauthenticated.
+            let bearer = match keys {
+                KeySource::Platform => Some(self.api_key.clone()),
+                KeySource::Own => None,
+                KeySource::Tenant | KeySource::TenantEndpoint => {
+                    return Err(GatewayError::Forbidden {
+                        code: "tenant_credential_not_configured",
+                    })
+                }
+            };
             let url = format!("{}/chat/completions", self.base_url);
-            let resp = self
+            let mut builder = self
                 .client
                 .post(url)
-                .header("authorization", format!("Bearer {}", self.api_key))
-                .header("content-type", "application/json")
+                .header("content-type", "application/json");
+            if let Some(key) = bearer {
+                builder = builder.header("authorization", format!("Bearer {key}"));
+            }
+            let resp = builder
                 .body(body)
                 .send()
                 .await
@@ -142,11 +155,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let models = env_required("CONDUIT_MODELS")?;
+    let local_models: Vec<String> = std::env::var("CONDUIT_LOCAL_MODELS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .collect();
     let rows: Vec<ModelRow> = models
         .split(',')
         .map(str::trim)
         .filter(|m| !m.is_empty())
-        .map(|m| ModelRow::new(m, "chat", 0, None))
+        .map(|m| {
+            if local_models.iter().any(|l| l == m) {
+                ModelRow::local(m, "chat")
+            } else {
+                ModelRow::new(m, "chat", 0, None)
+            }
+        })
         .collect();
     if rows.is_empty() {
         return Err("CONDUIT_MODELS names no model".into());
@@ -163,6 +189,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         env_required("CONDUIT_UPSTREAM")?,
         env_required("CONDUIT_UPSTREAM_KEY")?,
     );
+    // Our own inference stack. `ai-gateway` serves the same OpenAI shape on
+    // servelet and routes to webtrainer / apeiron / modelfold; conduit only needs
+    // its base URL, and a local model is never sent to a paid provider.
+    let local_upstream = match std::env::var("CONDUIT_LOCAL_UPSTREAM") {
+        Ok(base) => Some(Arc::new(HttpUpstream::new(base, String::new())) as Arc<dyn Upstream>),
+        Err(_) => None,
+    };
+    if !rows.iter().any(|r| r.local) {
+        // Nothing local: fine, the deployment only resells rented models.
+    } else if local_upstream.is_none() {
+        return Err("CONDUIT_LOCAL_UPSTREAM is required when CONDUIT_LOCAL_MODELS is set".into());
+    }
 
     // The default policy: an account with the role may chat and may read its own
     // usage. An operator replaces this with the tenant's own rules; the shape is
@@ -180,6 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         rows,
         policy,
         upstream: Arc::new(upstream),
+        local_upstream,
         accounts: Arc::new(accounts) as Arc<dyn Accounts>,
         store: Mutex::new(Default::default()),
         allow_byok: flag("CONDUIT_ALLOW_BYOK"),

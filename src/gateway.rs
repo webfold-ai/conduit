@@ -52,9 +52,22 @@ pub struct ChatRequest {
 #[derive(Clone, Debug)]
 pub struct ModelRow {
     pub tool: HttpTool,
+    /// Served by our own inference stack (webtrainer / apeiron / modelfold
+    /// behind `ai-gateway`) rather than by a rented provider. A local model is
+    /// dispatched to the local upstream with `KeySource::Own`, so the rate card's
+    /// provider cost for it is zero and the whole line is margin.
+    pub local: bool,
 }
 
 impl ModelRow {
+    /// A model served by our own inference stack.
+    pub fn local(id: &str, capability: &str) -> Self {
+        let mut row = Self::new(id, capability, 0, None);
+        row.local = true;
+        row.tool.provider = "local".into();
+        row
+    }
+
     /// A model is a catalog row with `capability = "chat"`, so the tenant
     /// visibility and RBAC/ABAC rules that govern tools govern models too.
     pub fn new(id: &str, capability: &str, price_micros: u64, tenant: Option<&str>) -> Self {
@@ -78,6 +91,7 @@ impl ModelRow {
                 capability: Some(capability.to_string()),
                 pii_egress: PiiEgress::default(),
             },
+            local: false,
         }
     }
 }
@@ -251,6 +265,24 @@ pub fn plan(
     // Validate the mode/key pair (and that the model has a rate row) by pricing
     // a zero-token call: the real charge is computed in `settle` from the
     // provider's own counts. Nothing here can invent a token count.
+    // A local model is served by our own stack: webtrainer / apeiron / modelfold
+    // behind `ai-gateway`. `Resold` on the platform default therefore becomes
+    // `Resold` on `Own` -- the customer still pays the card, but there is no
+    // provider invoice behind the line, so the whole amount is margin. An
+    // explicit BYOK request for a local model stays a BYOK request; pricing
+    // validates whatever the caller asked for.
+    let terms = if row.local
+        && terms.mode == BillingMode::Resold
+        && terms.keys == KeySource::Platform
+    {
+        RequestTerms {
+            mode: BillingMode::Resold,
+            keys: KeySource::Own,
+        }
+    } else {
+        terms
+    };
+
     let _validated = match (terms.mode, terms.keys) {
         (BillingMode::Byok, KeySource::Tenant)
         | (BillingMode::ByoInference, KeySource::TenantEndpoint)
