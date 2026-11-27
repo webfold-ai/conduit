@@ -1,0 +1,18 @@
+[workspace]
+members = []
+# Own workspace, like taskbus-outbox and taskq: `cargo test` here builds the protocol core alone, without conduit's
+# dependency graph. Other repositories depend on it by git (package = "conduit-mcp"); conduit depends on it by path.
+
+[package]
+name        = "conduit-mcp"
+version     = "0.1.0"
+edition     = "2021"
+description = "The one MCP server protocol core: JSON-RPC 2.0 framing, lifecycle, tools/list and tools/call dispatch, with no I/O and no async runtime."
+license     = "Apache-2.0"
+
+[lib]
+name = "conduit_mcp"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"
