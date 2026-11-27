@@ -123,6 +123,8 @@ servelet-client = { git = "https://github.com/webfold-ai/servelet", rev = "88747
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
+# tests/harness_federation_it.rs: a throwaway store, $HOME and repository per test.
+tempfile = "3"
 
 [features]
 default = []

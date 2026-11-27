@@ -201,7 +201,7 @@ pub async fn call_federated_with_hooks(
     // "it does not decide policy... callers gate `tools/call` themselves") —
     // deliberately NOT a `Hook` impl, since `HookBus` is advisory/fail-open by
     // design and cannot block a call.
-    if let Err(e) = operately_gate().await {
+    if let Err(e) = harness_gate().await {
         return Some(Err(e));
     }
     let upstream = &mut upstreams[entry.upstream_idx];
@@ -213,48 +213,27 @@ pub async fn call_federated_with_hooks(
     Some(result)
 }
 
-/// Checks that the current working directory has a fresh harness recording an
-/// Operately (an Operately instance) task/project — by shelling out to
-/// `syndesi harness state`, the exact mechanism `~/.claude/hooks/harness-gate.sh`
-/// already uses for every Claude Code tool call. Reusing it here means a
-/// federated tool call is gated by the same cached signal a human session
-/// already is, rather than a second, divergent check.
+/// Refuse a federated call unless THIS task's harness is fresh.
 ///
-/// Real, but deliberately narrow: this does NOT call the `projects-tas` MCP
-/// server itself. That check happens once, at `syndesi harness generate`
-/// time (see `harness/src/lib.rs`'s `Doc::operately_task` doc for why a live
-/// check from this codebase would require a credential this workspace's own
-/// machine floor forbids reading). This function only checks the cached
-/// field is present.
+/// Rewired 2026-11-27 (Operately `retire-harness-harness-md-D8wBFlkQJrwChxevsilHEG`).
+/// It used to shell out to `syndesi harness state` — the retired engine whose
+/// `harness auth` had already been deleted — and it **failed open**: if `syndesi` was
+/// not on `PATH` it returned `Ok`, so an environment without the engine was
+/// indistinguishable from one where the harness was fresh. That is the same defect as
+/// the bash gate that never ran.
 ///
-/// Fails OPEN (returns `Ok`) if `syndesi` is not on `PATH` or cannot run —
-/// conduit's federation path should not hard-depend on an external binary
-/// being installed in every environment it's embedded in. This mirrors the
-/// bash gate's own principle: "an unclassifiable payload must not be
-/// reported as checked... allow, but do not pretend."
-async fn operately_gate() -> Result<(), McpError> {
+/// It now asks `telos-hook harness state --json` (the keyed per-task harness, resolved
+/// for the caller's task or session id) and **fails closed** on: the binary missing or
+/// unrunnable, an answer that is not JSON, `ABSENT`, `STALE`, or a status it does not
+/// recognise. The one way through without a fresh harness is the documented human
+/// escape hatch `TELOS_HARNESS_GATE=off`, read from the environment that launches the
+/// agent (`crate::harness::gate_disabled`), exactly as the `PreToolUse` gate does.
+async fn harness_gate() -> Result<(), McpError> {
     let cwd = std::env::current_dir()
-        .map_err(|e| McpError::Protocol(format!("operately gate: cwd unavailable: {e}")))?;
-    let output = tokio::process::Command::new("syndesi")
-        .arg("harness")
-        .arg("state")
-        .arg("--repo")
-        .arg(&cwd)
-        .output()
-        .await;
-    let Ok(output) = output else {
-        return Ok(());
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if stdout.contains("operately_task: MISSING") || stdout.contains("no harness for") {
-        return Err(McpError::Protocol(format!(
-            "federated tool call blocked: no Operately task/project reference for this \
-             session — run `syndesi harness generate \"<task>\" --operately-task <id>` first \
-             ({})",
-            stdout.lines().next().unwrap_or("no harness state output")
-        )));
-    }
-    Ok(())
+        .map_err(|e| McpError::Protocol(format!("harness gate: cwd unavailable: {e}")))?;
+    crate::harness::evaluate_gate(None, &cwd, crate::harness::gate_disabled())
+        .await
+        .map_err(|e| McpError::Protocol(format!("federated tool call blocked: {e}")))
 }
 
 /// Telos-gated variant of [`call_federated`]. The tool's advertised annotations decide

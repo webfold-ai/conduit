@@ -84,6 +84,64 @@ enforces it cannot disagree.
 * The defect being retired is a second implementation of the policy. Federation
   keeps one.
 
+## If the upstream is not configured, the call fails
+
+The one thing a federated harness must never do is look like it allowed something
+because it was not there. `conduit::harness` therefore refuses instead of degrading:
+
+| situation | `conduit::harness` |
+|---|---|
+| no `telos` upstream in the config | `HarnessFederationError::NotConfigured` |
+| `enabled: false` | `Disabled` |
+| a `remote` (HTTP/SSE) entry — `spawn_upstreams` would skip it silently | `WrongTransport` |
+| the child does not start or `initialize` fails | `Spawn(reason)` |
+| it starts but does not advertise every `harness_*` tool | `ToolsMissing([...])` |
+| the gate cannot run, or the harness is not FRESH | `GateUnavailable` / `GateRefused` |
+
+`spawn_harness` and `harness_catalog` are the pair a caller uses; they exist because
+`federation::spawn_upstreams` reports a failed upstream in `skipped` and carries on,
+which is right for optional tool servers and wrong for the harness.
+
+**Behaviour change, deliberate.** `federation::call_federated_with_hooks` used to
+shell out to the retired `syndesi harness state` and **fail open** when the binary was
+missing, so an environment without the engine was indistinguishable from a fresh
+harness — the same defect as the bash gate that never ran. It now asks
+`telos-hook harness state --json` and **fails closed** on: no binary, an answer that
+is not JSON, `ABSENT`, `STALE`, or an unrecognised status. `TELOS_HARNESS_GATE=off`
+in the environment that launches the agent is the only way through without a fresh
+harness (`conduit::harness::gate_disabled`), and it is the same switch the
+`PreToolUse` gate honours.
+
+## The end-to-end test
+
+`tests/harness_federation_it.rs::conduit_federates_the_harness_server_and_two_tasks_stay_isolated_in_one_process`
+spawns the real `telos-hook harness-mcp` **as a child of conduit**, twice — upstream
+`telos` for one task, `telos-b` for another, each with its own `TELOS_TASK_ID` and
+`TELOS_HARNESS_DIR` — then asserts:
+
+* every `harness_*` tool appears in the federated catalog under both prefixes;
+* a `tools/call` for `telos_harness_state` answers with the key the caller's task id
+  names, and `telos-b_harness_state` with the other one — the first line of each
+  answer is `<key> — <STATUS>`;
+* generating through the federation for one task leaves the other `ABSENT`, then both
+  `FRESH`, each naming its own task text and neither leaking the other's;
+* `harness_authorize` answers for the caller's own key;
+* two durable logs on disk, one per key, neither inside the repository, and no
+  `.harness`/`.harness.merged` artifact in it;
+* `evaluate_gate` opens for the fresh task, refuses a task with no harness, and opens
+  under `TELOS_HARNESS_GATE=off`.
+
+The other three tests in that file cover the error cases without needing a child: the
+missing engine, the unreadable answer, and a configured-but-wrong server.
+
+It **fails rather than skips** when `telos-hook` is absent, because a federation test
+that skips proves nothing. Provide it with:
+
+```sh
+cargo install --path telos-hook --bin telos-hook        # from a webfold-ai/telos checkout
+TELOS_HOOK_BIN=/path/to/telos-hook cargo test -p conduit --test harness_federation_it
+```
+
 ## Deliberately not cut over here
 
 `conduit::telos_gate` is a *different* gate (Cedar + GoRules over `tools/call`,
