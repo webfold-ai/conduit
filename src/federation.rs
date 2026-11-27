@@ -4,6 +4,7 @@
 //! (which tools are allowed, rate limits, audit) is the caller's job.
 
 use crate::client::{McpError, McpStdioClient, McpTool};
+use crate::remote_client::{McpClient, RemoteClient};
 use crate::hooks::{dispatch_federated_with_hooks, HookBus};
 use crate::mcp_config::{RawServer, ServerSpec};
 use crate::telos_gate::{ToolGate, ToolGateDecision};
@@ -37,7 +38,7 @@ pub struct McpRemoteConfig {
 /// One upstream MCP server folded into a caller's tool catalog.
 pub struct Upstream {
     pub name: String,
-    pub client: McpStdioClient,
+    pub client: McpClient,
 }
 
 /// One upstream tool, prefixed to avoid collisions across servers (the
@@ -101,10 +102,10 @@ pub fn servers_from_specs(specs: Vec<ServerSpec>) -> Table<String, McpConfig> {
     table
 }
 
-/// Spawn + initialize every enabled `McpConfig::Local` entry. `McpConfig::Remote`
-/// (HTTP/SSE transport) isn't implemented yet, and a spawn/initialize failure
-/// doesn't abort the caller — both are reported in `skipped` rather than
-/// silently dropped, so the caller can log them.
+/// Spawn + initialize every enabled `McpConfig::Local` entry, and connect + initialize every enabled `McpConfig::Remote`
+/// one (Streamable HTTP, through `conduit-mcp`'s client). A failure to spawn, connect or initialize doesn't abort the
+/// caller: it is reported in `skipped` rather than silently dropped, so the caller can log it. A remote entry the
+/// config itself refuses (a non-http URL, a bad header, a deadline of 0) is reported the same way.
 pub async fn spawn_upstreams(servers: &Table<String, McpConfig>) -> (Vec<Upstream>, Vec<String>) {
     let mut upstreams = Vec::new();
     let mut skipped = Vec::new();
@@ -124,7 +125,7 @@ pub async fn spawn_upstreams(servers: &Table<String, McpConfig>) -> (Vec<Upstrea
                     {
                         Ok(()) => upstreams.push(Upstream {
                             name: name.clone(),
-                            client,
+                            client: McpClient::Stdio(client),
                         }),
                         Err(e) => skipped.push(format!("{name}: initialize failed: {e}")),
                     },
@@ -132,11 +133,17 @@ pub async fn spawn_upstreams(servers: &Table<String, McpConfig>) -> (Vec<Upstrea
                 }
             }
             McpConfig::Local(_) => {} // disabled in config — not a skip, just off
-            McpConfig::Remote(_) => {
-                skipped.push(format!(
-                    "{name}: remote (HTTP/SSE) MCP transport not implemented yet"
-                ));
-            }
+            McpConfig::Remote(remote) if remote.enabled => match RemoteClient::new(name, remote) {
+                Ok(mut client) => match client.initialize("conduit", env!("CARGO_PKG_VERSION")).await {
+                    Ok(()) => upstreams.push(Upstream {
+                        name: name.clone(),
+                        client: McpClient::Remote(client),
+                    }),
+                    Err(e) => skipped.push(format!("{name}: initialize failed: {e}")),
+                },
+                Err(e) => skipped.push(format!("{name}: {e}")),
+            },
+            McpConfig::Remote(_) => {} // disabled in config — not a skip, just off
         }
     }
     (upstreams, skipped)
@@ -344,25 +351,6 @@ mod tests {
             .filter(|l| !l.trim().is_empty())
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
-    }
-
-    #[tokio::test]
-    async fn spawn_upstreams_reports_remote_transport_as_skipped_not_silently_dropped() {
-        let mut servers = Table::new();
-        servers.insert(
-            "remote-one".to_string(),
-            McpConfig::Remote(McpRemoteConfig {
-                url: "https://example.com/mcp".to_string(),
-                headers: Table::new(),
-                enabled: true,
-                timeout: None,
-            }),
-        );
-        let (upstreams, skipped) = spawn_upstreams(&servers).await;
-        assert!(upstreams.is_empty());
-        assert_eq!(skipped.len(), 1);
-        assert!(skipped[0].contains("remote-one"));
-        assert!(skipped[0].contains("not implemented"));
     }
 
     #[tokio::test]
