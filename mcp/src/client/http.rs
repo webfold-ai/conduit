@@ -38,7 +38,7 @@ use std::io::Read;
 use serde_json::{json, Value};
 
 use super::stdio::{
-    ClientIdentity,
+    call_params, ClientIdentity,
     initialize_params, json_type, parse_call_result, parse_server_info, parse_tool_list, preview,
     rpc_error,
 };
@@ -159,13 +159,17 @@ impl HttpSession {
     }
 
     fn call_tool(&mut self, tool: &str, args: &Value) -> Result<ToolOutcome, String> {
+        self.call_tool_with_meta(tool, args, None)
+    }
+
+    fn call_tool_with_meta(&mut self, tool: &str, args: &Value, meta: Option<&Value>) -> Result<ToolOutcome, String> {
         if !args.is_object() {
             return Err(format!(
                 "the arguments for {tool:?} must be a JSON object, got {}",
                 json_type(args)
             ));
         }
-        let result = self.request("tools/call", json!({"name": tool, "arguments": args}))?;
+        let result = self.request("tools/call", call_params(tool, args, meta))?;
         parse_call_result(&result)
     }
 
@@ -207,6 +211,9 @@ impl HttpSession {
             .set("Accept", ACCEPT);
         if let Some(token) = self.token.as_deref() {
             request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        for (name, value) in &self.spec.headers {
+            request = request.set(name, value);
         }
         // Streamable HTTP: once `initialize` has assigned a session and a protocol revision, every later request carries
         // both, or a server that issues sessions answers 400/404.
@@ -309,6 +316,10 @@ impl McpTransport for HttpSession {
 
     fn call_tool(&mut self, tool: &str, args: &Value) -> Result<ToolOutcome, String> {
         HttpSession::call_tool(self, tool, args)
+    }
+
+    fn call_tool_with_meta(&mut self, tool: &str, args: &Value, meta: Option<&Value>) -> Result<ToolOutcome, String> {
+        HttpSession::call_tool_with_meta(self, tool, args, meta)
     }
 }
 

@@ -25,6 +25,9 @@ pub struct RemoteTool {
     /// The server's `inputSchema`. Required: a missing schema is a typed
     /// refusal, never a fabricated empty one.
     pub input_schema: serde_json::Value,
+    /// The server's own `annotations` object (`readOnlyHint`, `destructiveHint`, ...) exactly as advertised, `None` when
+    /// the server declared none. A claim by the server, not verified here.
+    pub annotations: Option<serde_json::Value>,
 }
 
 /// The server's identity from its `initialize` result.
@@ -90,5 +93,21 @@ pub trait McpTransport: Send {
     fn list_tools(&mut self) -> Result<Vec<RemoteTool>, String>;
     /// `tools/call`.
     fn call_tool(&mut self, tool: &str, args: &serde_json::Value) -> Result<ToolOutcome, String>;
+    /// `tools/call` with an MCP `_meta` object on the request: a host-supplied side channel, never model-controlled.
+    ///
+    /// The default refuses a `Some(meta)` rather than dropping it. A transport that cannot forward `_meta` must say so,
+    /// because a server may act on it (an action gate reading the caller), and a silently dropped `_meta` would look
+    /// exactly like a call that had none. Both transports in this crate override it.
+    fn call_tool_with_meta(
+        &mut self,
+        tool: &str,
+        args: &serde_json::Value,
+        meta: Option<&serde_json::Value>,
+    ) -> Result<ToolOutcome, String> {
+        match meta {
+            None => self.call_tool(tool, args),
+            Some(_) => Err("this transport does not forward `_meta` on tools/call".into()),
+        }
+    }
 }
 

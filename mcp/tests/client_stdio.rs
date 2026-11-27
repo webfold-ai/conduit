@@ -31,6 +31,7 @@ fn spec(command: &PathBuf, mode: &str, timeout_ms: u64) -> StdioSpec {
         cwd: None,
         url: None,
         token: None,
+        headers: BTreeMap::new(),
         timeout_ms,
     }
 }

@@ -59,6 +59,10 @@ use super::{Content, McpTransport, RemoteTool, ServerInfo, ToolOutcome};
 /// this client speaks. Version enforcement is an open item, not a claim.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
+/// Header names the transport sets itself.
+const RESERVED_HEADERS: [&str; 6] =
+    ["content-type", "accept", "content-length", "host", "mcp-session-id", "mcp-protocol-version"];
+
 /// The per-request deadline when a table does not set one.
 pub const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 
@@ -194,6 +198,11 @@ pub struct StdioSpec {
     /// The bearer token sent as `Authorization: Bearer <token>`, if any.
     #[serde(default)]
     pub token: Option<String>,
+    /// Further request headers an HTTP server wants (an API key header, a tenant header), sent on every request. Names
+    /// the protocol owns (`Content-Type`, `Accept`, `Content-Length`, `Host`, `Mcp-Session-Id`, `MCP-Protocol-Version`)
+    /// are refused, and so is any name or value that is not a single plain header line (no CR or LF).
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     /// The per-request deadline in milliseconds.
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
@@ -238,6 +247,25 @@ impl StdioSpec {
             return Err(format!(
                 "mcp_servers.{name}: \"token\" MUST be non-empty when present — an empty bearer is not a credential"
             ));
+        }
+        for (header, value) in &self.headers {
+            let token_char = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+            if header.is_empty() || !header.chars().all(token_char) {
+                return Err(format!("mcp_servers.{name}: header name {header:?} is not a valid HTTP header name"));
+            }
+            if value.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
+                return Err(format!(
+                    "mcp_servers.{name}: the value of header {header:?} MUST be one plain line (no CR, LF or NUL)"
+                ));
+            }
+            if RESERVED_HEADERS.contains(&header.to_ascii_lowercase().as_str()) {
+                return Err(format!(
+                    "mcp_servers.{name}: header {header:?} is set by the protocol and cannot be configured"
+                ));
+            }
+            if self.command.is_some() {
+                return Err(format!("mcp_servers.{name}: \"headers\" apply to a \"url\" server, not a \"command\" one"));
+            }
         }
         if self.timeout_ms == 0 || self.timeout_ms > MAX_TIMEOUT_MS {
             return Err(format!(
@@ -400,13 +428,17 @@ impl StdioSession {
     }
 
     fn call_tool(&mut self, tool: &str, args: &Value) -> Result<ToolOutcome, String> {
+        self.call_tool_with_meta(tool, args, None)
+    }
+
+    fn call_tool_with_meta(&mut self, tool: &str, args: &Value, meta: Option<&Value>) -> Result<ToolOutcome, String> {
         if !args.is_object() {
             return Err(format!(
                 "the arguments for {tool:?} must be a JSON object, got {}",
                 json_type(args)
             ));
         }
-        let result = self.request("tools/call", json!({"name": tool, "arguments": args}))?;
+        let result = self.request("tools/call", call_params(tool, args, meta))?;
         parse_call_result(&result)
     }
 
@@ -566,6 +598,10 @@ impl McpTransport for StdioSession {
 
     fn call_tool(&mut self, tool: &str, args: &Value) -> Result<ToolOutcome, String> {
         StdioSession::call_tool(self, tool, args)
+    }
+
+    fn call_tool_with_meta(&mut self, tool: &str, args: &Value, meta: Option<&Value>) -> Result<ToolOutcome, String> {
+        StdioSession::call_tool_with_meta(self, tool, args, meta)
     }
 }
 
@@ -736,9 +772,19 @@ pub(super) fn parse_tool_list(result: &Value) -> Result<Vec<RemoteTool>, String>
             name,
             description,
             input_schema,
+            annotations: item.get("annotations").filter(|a| a.is_object()).cloned(),
         });
     }
     Ok(tools)
+}
+
+/// The `tools/call` params, with `_meta` only when the caller supplied one.
+pub(super) fn call_params(tool: &str, args: &Value, meta: Option<&Value>) -> Value {
+    let mut params = json!({"name": tool, "arguments": args});
+    if let (Some(meta), Some(object)) = (meta, params.as_object_mut()) {
+        object.insert("_meta".to_string(), meta.clone());
+    }
+    params
 }
 
 /// A `tools/call` result. `isError` is the server's own verdict, kept separate
@@ -829,6 +875,7 @@ mod tests {
             cwd: None,
             url: None,
             token: None,
+            headers: BTreeMap::new(),
             timeout_ms: DEFAULT_TIMEOUT_MS,
         }
     }
@@ -932,5 +979,57 @@ mod tests {
             read_bounded_line(&mut reader).expect("line"),
             Some(b"{\"d\":4}".to_vec())
         );
+    }
+
+    #[test]
+    fn configured_headers_are_one_plain_header_line_the_protocol_does_not_own_and_only_for_a_url_server() {
+        let mut http = base("a");
+        http.command = None;
+        http.url = Some("https://mcp.example/v1".into());
+        http.headers.insert("X-Api-Key".into(), "k".into());
+        assert!(http.validate().is_ok());
+
+        for (name, value, needle) in [
+            ("Content-Type", "x", "set by the protocol"),
+            ("ACCEPT", "x", "set by the protocol"),
+            ("Mcp-Session-Id", "x", "set by the protocol"),
+            ("MCP-Protocol-Version", "x", "set by the protocol"),
+            ("X-Ok", "line one\r\nX-Injected: 1", "one plain line"),
+            ("X-Ok", "a\nb", "one plain line"),
+            ("Bad Name", "x", "not a valid HTTP header name"),
+            ("", "x", "not a valid HTTP header name"),
+        ] {
+            let mut h = http.clone();
+            h.headers.clear();
+            h.headers.insert(name.into(), value.into());
+            assert!(refused(&h).contains(needle), "{name:?}: {}", refused(&h));
+        }
+
+        let mut stdio = base("a");
+        stdio.headers.insert("X-Api-Key".into(), "k".into());
+        assert!(refused(&stdio).contains("apply to a \"url\" server"));
+    }
+
+    #[test]
+    fn a_transport_that_cannot_forward_meta_refuses_it_instead_of_dropping_it() {
+        struct Plain(u32);
+        impl McpTransport for Plain {
+            fn initialize(&mut self) -> Result<ServerInfo, String> {
+                unreachable!()
+            }
+            fn list_tools(&mut self) -> Result<Vec<RemoteTool>, String> {
+                unreachable!()
+            }
+            fn call_tool(&mut self, _: &str, _: &Value) -> Result<ToolOutcome, String> {
+                self.0 += 1;
+                Ok(ToolOutcome { content: vec![], is_error: false })
+            }
+        }
+        let mut t = Plain(0);
+        assert!(t.call_tool_with_meta("x", &json!({}), None).is_ok());
+        assert_eq!(t.0, 1);
+        let err = t.call_tool_with_meta("x", &json!({}), Some(&json!({"k": 1}))).unwrap_err();
+        assert!(err.contains("_meta"), "{err}");
+        assert_eq!(t.0, 1, "a refused call is not made without its _meta");
     }
 }

@@ -125,7 +125,9 @@ fn good(session: Option<&'static str>) -> impl Fn(&Seen) -> Reply + Send + Sync 
             }
             Some("notifications/initialized") => Reply::status(202, ""),
             Some("tools/list") => Reply::json(rpc_result(id, json!({"tools": [
-                {"name": "echo", "description": "echoes", "inputSchema": {"type": "object"}}
+                {"name": "echo", "description": "echoes", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
+                {"name": "plain", "description": "no annotations", "inputSchema": {"type": "object"}},
+                {"name": "odd", "description": "annotations that are not an object", "inputSchema": {"type": "object"}, "annotations": "yes"}
             ]}))),
             Some("tools/call") => Reply::json(rpc_result(id, json!({
                 "content": [{"type": "text", "text": req.body["params"]["arguments"]["s"].clone()}],
@@ -145,6 +147,7 @@ fn spec(url: &str, token: Option<&str>, timeout_ms: u64) -> StdioSpec {
         cwd: None,
         url: Some(url.into()),
         token: token.map(Into::into),
+        headers: BTreeMap::new(),
         timeout_ms,
     }
 }
@@ -287,4 +290,46 @@ fn a_spec_without_an_endpoint_is_refused() {
     assert!(HttpSession::connect(&s).is_err());
     s.url = Some("   ".into());
     assert!(HttpSession::connect(&s).is_err());
+}
+
+#[test]
+fn configured_headers_ride_on_every_request_and_the_server_can_tell_who_called() {
+    let f = serve(good(None));
+    let mut sp = spec(&f.url, Some("tok"), 5_000);
+    sp.headers.insert("X-Api-Key".into(), "k-123".into());
+    sp.headers.insert("x-tenant".into(), "acme".into());
+    let mut s = HttpSession::connect(&sp).unwrap();
+    s.initialize().unwrap();
+    s.list_tools().unwrap();
+    let seen = f.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    for r in seen.iter() {
+        assert_eq!(r.headers.get("x-api-key").map(String::as_str), Some("k-123"));
+        assert_eq!(r.headers.get("x-tenant").map(String::as_str), Some("acme"));
+        assert_eq!(r.headers.get("authorization").map(String::as_str), Some("Bearer tok"));
+    }
+}
+
+#[test]
+fn a_tools_annotations_survive_as_advertised_and_a_non_object_is_not_invented() {
+    let f = serve(good(None));
+    let mut s = session(&f, None, 5_000);
+    s.initialize().unwrap();
+    let tools = s.list_tools().unwrap();
+    assert_eq!(tools[0].annotations, Some(json!({"readOnlyHint": true})));
+    assert_eq!(tools[1].annotations, None, "a server that declared none declared none");
+    assert_eq!(tools[2].annotations, None, "annotations that are not an object are not annotations");
+}
+
+#[test]
+fn meta_reaches_the_server_on_tools_call_and_only_when_given() {
+    let f = serve(good(None));
+    let mut s = session(&f, None, 5_000);
+    s.initialize().unwrap();
+    s.call_tool("echo", &json!({"s": "a"})).unwrap();
+    s.call_tool_with_meta("echo", &json!({"s": "b"}), Some(&json!({"sre-core/caller": "alice"}))).unwrap();
+    let seen = f.seen.lock().unwrap();
+    let calls: Vec<_> = seen.iter().filter(|r| r.body["method"] == "tools/call").collect();
+    assert!(calls[0].body["params"].get("_meta").is_none(), "no _meta unless the caller supplied one");
+    assert_eq!(calls[1].body["params"]["_meta"], json!({"sre-core/caller": "alice"}));
 }
