@@ -27,6 +27,10 @@
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
 
+/// The blocking MCP client (stdio and Streamable HTTP transports). See [`client`]; enable the `client` feature.
+#[cfg(feature = "client")]
+pub mod client;
+
 /// The newest protocol revision this core speaks.
 pub const LATEST_PROTOCOL: &str = "2025-06-18";
 /// Every revision it will echo back to a client that asks for it.
