@@ -403,3 +403,42 @@ fn sse_frame(data: &str) -> Option<Value> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_is_read_at_the_first_data_frame_and_nothing_else() {
+        let body = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"a\":1}}\n\n";
+        let value = first_sse_object(body).expect("a data frame");
+        assert_eq!(value["id"], 1);
+        // Several frames, the first carrying an object the client does not read
+        // is still the answer only when it *is* one; a stream of non-objects is
+        // a refusal.
+        let body = "data: not json\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n\n";
+        let value = first_sse_object(body).expect("the second frame");
+        assert_eq!(value["id"], 7);
+        assert!(first_sse_object("event: ping\n\n").is_err());
+        assert!(first_sse_object("data: [1,2,3]\n\n").is_err());
+        assert!(first_sse_object("").is_err());
+    }
+
+    #[test]
+    fn a_body_is_bounded_and_an_unbounded_one_is_refused() {
+        let short = std::io::Cursor::new(b"{\"jsonrpc\":\"2.0\"}".to_vec());
+        assert_eq!(read_body(short).expect("body"), "{\"jsonrpc\":\"2.0\"}");
+        let long = std::io::Cursor::new(vec![b'x'; MAX_BODY_BYTES + 1]);
+        assert!(read_body(long).expect_err("refuse").contains("exceeded"));
+    }
+
+    #[test]
+    fn a_plain_body_is_read_as_one_json_rpc_object() {
+        let value = parse_envelope("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}", "tools/list")
+            .expect("envelope");
+        assert_eq!(value["id"], 3);
+        assert!(parse_envelope("", "tools/list").is_err());
+        assert!(parse_envelope("[1,2]", "tools/list").is_err());
+        assert!(parse_envelope("nope", "tools/list").is_err());
+    }
+}

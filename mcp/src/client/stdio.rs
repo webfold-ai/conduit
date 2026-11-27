@@ -879,4 +879,58 @@ mod tests {
         edge.timeout_ms = 1;
         assert!(edge.validate().is_ok());
     }
+
+    #[test]
+    fn a_tools_call_result_keeps_every_block_and_the_servers_verdict() {
+        let outcome = parse_call_result(&json!({
+            "content": [{"type": "text", "text": "first"}, {"type": "image", "data": "…"}],
+            "isError": true
+        }))
+        .expect("parse");
+        assert!(outcome.is_error);
+        assert_eq!(outcome.content.len(), 2);
+        assert!(
+            outcome.render().starts_with("first"),
+            "{}",
+            outcome.render()
+        );
+        // A structured-only result is content too.
+        let outcome = parse_call_result(&json!({"structuredContent": {"a": 1}})).expect("parse");
+        assert_eq!(outcome.render(), "{\"a\":1}");
+        // Neither content nor structuredContent is a refusal.
+        assert!(parse_call_result(&json!({})).is_err());
+        assert!(parse_call_result(&json!({"content": "text"})).is_err());
+    }
+
+    #[test]
+    fn a_bounded_line_refuses_to_buffer_an_unbounded_one() {
+        let mut reader = std::io::Cursor::new(vec![b'x'; MAX_LINE_BYTES + 16]);
+        let err = read_bounded_line(&mut reader).expect_err("refuse");
+        assert!(err.contains("exceeded"), "{err}");
+        // One read may span several lines: every line must come out, in order,
+        // and the trailing newline is stripped.
+        let mut reader = std::io::Cursor::new(b"{\"a\":1}\n{\"b\":2}\n".to_vec());
+        assert_eq!(
+            read_bounded_line(&mut reader).expect("line"),
+            Some(b"{\"a\":1}".to_vec())
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader).expect("line"),
+            Some(b"{\"b\":2}".to_vec())
+        );
+        assert_eq!(read_bounded_line(&mut reader).expect("eof"), None);
+        // A last line with no trailing newline is still a line.
+        let mut reader = std::io::Cursor::new(b"{\"c\":3}".to_vec());
+        assert_eq!(
+            read_bounded_line(&mut reader).expect("line"),
+            Some(b"{\"c\":3}".to_vec())
+        );
+        assert_eq!(read_bounded_line(&mut reader).expect("eof"), None);
+        // A CRLF line loses only the line terminator.
+        let mut reader = std::io::Cursor::new(b"{\"d\":4}\r\n".to_vec());
+        assert_eq!(
+            read_bounded_line(&mut reader).expect("line"),
+            Some(b"{\"d\":4}".to_vec())
+        );
+    }
 }
