@@ -10,7 +10,7 @@
 //! go-ahead against a disposable project.
 //!
 //! ```text
-//! OPERATELY_API_KEY=... OPERATELY_BASE_URL=https://projects.tas.twn.network \
+//! OPERATELY_API_KEY=... OPERATELY_BASE_URL=https://operately.example.com \
 //!     cargo run --example operately_smoke_test
 //! ```
 
@@ -19,7 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = std::env::var("OPERATELY_API_KEY")
         .map_err(|_| "OPERATELY_API_KEY must be set (never hardcode it here)")?;
     let base_url = std::env::var("OPERATELY_BASE_URL")
-        .unwrap_or_else(|_| "https://projects.tas.twn.network".to_string());
+        .unwrap_or_else(|_| "https://operately.example.com".to_string());
 
     let client = operately_sdk::OperatelyClient::new(&base_url, &token);
 

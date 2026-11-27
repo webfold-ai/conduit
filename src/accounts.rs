@@ -245,9 +245,9 @@ mod tests {
     const FILE: &str = r#"{
       "accounts": [
         {
-          "token": "test-token-clay",
+          "token": "test-token-alpha",
           "tenant": "acme",
-          "user": "clay",
+          "user": "alice",
           "agent": "intent-1",
           "roles": ["chat:invoke", "usage:read"],
           "clearance": "internal",
@@ -266,10 +266,10 @@ mod tests {
     fn a_known_token_resolves_to_its_scope_and_attrs() {
         let store = StaticAccounts::from_json(FILE).unwrap();
         assert_eq!(store.len(), 2);
-        let account = store.resolve_token(&Token::new("test-token-clay")).unwrap();
+        let account = store.resolve_token(&Token::new("test-token-alpha")).unwrap();
         let scope = account.scope();
         assert_eq!(scope.tenant.as_deref(), Some("acme"));
-        assert_eq!(scope.user.as_deref(), Some("clay"));
+        assert_eq!(scope.user.as_deref(), Some("alice"));
         assert_eq!(scope.agent.as_deref(), Some("intent-1"));
         assert_eq!(scope.roles, vec!["chat:invoke", "usage:read"]);
         let attrs = account.attrs();
@@ -296,7 +296,7 @@ mod tests {
             Authorization::parse(Some("Basic dXNlcjpwYXNz")),
             Some(Authorization::NotBearer)
         ));
-        match Authorization::parse(Some("bearer test-token-clay")) {
+        match Authorization::parse(Some("bearer test-token-alpha")) {
             Some(Authorization::Bearer(t)) => {
                 assert!(store.resolve_token(&t).is_some(), "scheme is case-insensitive")
             }
@@ -307,13 +307,13 @@ mod tests {
     #[test]
     fn a_token_never_appears_in_debug_output() {
         let store = StaticAccounts::from_json(FILE).unwrap();
-        let token = Token::new("test-token-clay");
+        let token = Token::new("test-token-alpha");
         let shown = format!("{token:?}");
-        assert!(!shown.contains("test-token-clay"), "{shown}");
+        assert!(!shown.contains("test-token-alpha"), "{shown}");
         assert!(shown.contains("redacted"));
         // The store prints accounts, never tokens.
         let store_shown = format!("{store:?}");
-        assert!(!store_shown.contains("test-token-clay"), "{store_shown}");
+        assert!(!store_shown.contains("test-token-alpha"), "{store_shown}");
         assert!(!store_shown.contains("test-token-service"), "{store_shown}");
         assert!(store_shown.contains("acme"));
     }

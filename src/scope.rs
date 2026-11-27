@@ -495,13 +495,13 @@ mod tests {
             .for_role("tool_executor")
             .requiring_agent()];
         let scope = Scope::tenant("acme")
-            .with_user("clay")
+            .with_user("alice")
             .with_agent("intent-1")
             .with_roles(&["tool_executor"]);
         match authorize(&policy, &scope, &RequestAttrs::default(), &t) {
             Decision::Allow { attribution, rule } => {
                 assert_eq!(attribution.tenant, "acme");
-                assert_eq!(attribution.user.as_deref(), Some("clay"));
+                assert_eq!(attribution.user.as_deref(), Some("alice"));
                 assert_eq!(attribution.agent.as_deref(), Some("intent-1"));
                 assert_eq!(attribution.price_micros, 250);
                 assert_eq!(attribution.capability.as_deref(), Some("keyword_volume"));

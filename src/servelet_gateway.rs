@@ -481,7 +481,7 @@ mod tests {
 
     fn scope() -> Scope {
         Scope::tenant("acme")
-            .with_user("clay")
+            .with_user("alice")
             .with_agent("intent-1")
             .with_roles(&["chat:invoke", "usage:read"])
     }
@@ -688,7 +688,7 @@ mod tests {
     async fn a_bearer_token_from_the_accounts_file_authenticates_the_call() {
         let accounts = Arc::new(
             crate::accounts::StaticAccounts::from_json(
-                r#"{"accounts":[{"token":"tok-1","tenant":"acme","user":"clay","agent":"intent-1",
+                r#"{"accounts":[{"token":"tok-1","tenant":"acme","user":"alice","agent":"intent-1",
                      "roles":["chat:invoke","usage:read"]}]}"#,
             )
             .unwrap(),

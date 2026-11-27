@@ -1,6 +1,6 @@
 //! `conduit::a2a` — A2A (Agent-to-Agent) protocol support, lifted from
 //! `Nasiko-Labs/nasiko` (`types/src/a2a.rs` + `server/src/router/a2a_dispatch.rs` +
-//! `server/src/registry_a2a.rs`, ~3,122 LOC) into Ptyktos's resource/context
+//! `server/src/registry_a2a.rs`, ~3,122 LOC) into Webfold's resource/context
 //! aggregation middleware.
 //!
 //! A2A v1.0 is an open standard for inter-agent communication (Linux Foundation
@@ -12,23 +12,23 @@
 //!     `tasks/cancel` — wire-level interop with any A2A-compliant peer
 //!
 //! ## Why lift into conduit
-//! Ptyktos's SWOT-VS-COMPETITORS.md identified A2A as the only major spec
+//! Webfold's SWOT-VS-COMPETITORS.md identified A2A as the only major spec
 //! gap vs. nasiko. Rather than re-implement, this lifts nasiko's shape
 //! (their `nasiko_types::a2a` thin wrapper around `a2a-lf`) into
 //! `conduit::a2a`, backed by `iotadb` for registry storage (using
 //! `merge_max_converges` over a `LinearOrder` for the versioned registry —
-//! see `iotadb::ontology::conflicts::resolve_by_max`, the canonical Ptyktos
+//! see `iotadb::ontology::conflicts::resolve_by_max`, the canonical Webfold
 //! CRDT primitive).
 //!
-//! Ptyktos-specific changes vs. nasiko's shape:
+//! Webfold-specific changes vs. nasiko's shape:
 //!   - **No Postgres.** nasiko stores AgentCards in Postgres via sqlx; we
-//!     store them in `iotadb::OntologyStore` (Ptyktos substrate). Same
+//!     store them in `iotadb::OntologyStore` (Webfold substrate). Same
 //!     conflict-free semantics via `iotadb::ontology::conflicts::resolve_by_max`.
 //!   - **No docker-compose control plane.** nasiko's A2A lives behind its
 //!     orchestrator; we live behind conduit's hcom + artifact server.
 //!   - **No rate limiter middleware.** nasiko rate-limits unauthenticated
 //!     discovery; we leave that to upstream transport (the canonical
-//!     `Ptyktos/transport` socket layer).
+//!     `webfold-ai/transport` socket layer).
 //!
 //! ## Endpoints exposed
 //! - `GET  /.well-known/agent-card.json` — return our own AgentCard
@@ -39,7 +39,7 @@
 //!
 //! ## Discovery as a registry-as-A2A-agent
 //! Per nasiko's A2A design, the registry is itself an A2A-compliant agent
-//! (serves `/.well-known/agent-card.json` with `name: "Ptyktos Agent Registry"`
+//! (serves `/.well-known/agent-card.json` with `name: "Webfold Agent Registry"`
 //! and `skills: [{ name: "discover-agents" }]`). Other A2A clients send it
 //! `message/send` and get back the directory.
 
@@ -60,9 +60,9 @@ use serde::{Deserialize, Serialize};
 
 pub use a2a_protocol_types;
 
-// ─── Ptyktos-specific types ────────────────────────────────────────────────
+// ─── Webfold-specific types ────────────────────────────────────────────────
 
-/// Ptyktos agent registration record. Mirrors nasiko's `AgentRow` but
+/// Webfold agent registration record. Mirrors nasiko's `AgentRow` but
 /// uses iotadb-compatible types: `agent_id` is a UUID v7 (time-ordered, the
 /// same shape `iotadb::ontology::Entity::entity_id` uses), `skills` are
 /// `iotadb::ontology::PropertyValue` JSON values.
@@ -109,7 +109,7 @@ pub fn registry_agent_card(name: &str, description: &str) -> AgentCard {
         AgentSkill::new(
             "discover-agents",
             "discover-agents",
-            "Discover all A2A-registered Ptyktos agents. Returns the agent directory.",
+            "Discover all A2A-registered Webfold agents. Returns the agent directory.",
         )
         .with_tags(vec!["discovery".to_string(), "registry".to_string(), "a2a".to_string()]),
     )
@@ -117,7 +117,7 @@ pub fn registry_agent_card(name: &str, description: &str) -> AgentCard {
         AgentSkill::new(
             "publish-artifact",
             "publish-artifact",
-            "Publish a content-addressed artifact to the Ptyktos artifact server (Plannotator-compatible).",
+            "Publish a content-addressed artifact to the Webfold artifact server (Plannotator-compatible).",
         )
         .with_tags(vec![
             "artifact".to_string(),
@@ -138,7 +138,7 @@ pub fn registry_agent_card(name: &str, description: &str) -> AgentCard {
         ]),
     )
     .with_provider(AgentProvider {
-        organization: "Ptyktos".to_string(),
+        organization: "Webfold".to_string(),
         url: "https://ptyktos.com".to_string(),
     })
     .with_documentation_url("ptyktos://docs/a2a")
@@ -185,7 +185,7 @@ pub fn data_part(value: serde_json::Value) -> Part {
 
 fn base64_encode(data: &[u8]) -> String {
     // minimal std-only base64; the a2a-protocol-types FileContent uses a
-    // string field for bytes (base64-encoded by spec). Ptyktos's transport
+    // string field for bytes (base64-encoded by spec). Webfold's transport
     // already uses base64; we use the same encoder for shape compatibility.
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -267,7 +267,7 @@ pub fn agents_response(
             a2a_protocol_types::utc_now_iso8601()
         )),
         name: Some("agent-directory".to_string()),
-        description: Some("All A2A-registered Ptyktos agents".to_string()),
+        description: Some("All A2A-registered Webfold agents".to_string()),
         parts: vec![Part::text(
             serde_json::json!({
                 "agents": data,
@@ -314,10 +314,10 @@ mod tests {
     #[test]
     fn registry_agent_card_is_a2a_compliant() {
         let card = registry_agent_card(
-            "Ptyktos Agent Registry",
-            "Discovery surface for the Ptyktos A2A network",
+            "Webfold Agent Registry",
+            "Discovery surface for the Webfold A2A network",
         );
-        assert_eq!(card.name, "Ptyktos Agent Registry");
+        assert_eq!(card.name, "Webfold Agent Registry");
         assert!(card.skills.len() >= 3);
         assert_eq!(card.capabilities.streaming, Some(true));
         assert_eq!(card.default_input_modes, vec!["text", "data"]);

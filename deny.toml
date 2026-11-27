@@ -1,4 +1,4 @@
-# cargo-deny configuration for ptyktos-coding-agent.
+# cargo-deny configuration for conduit.
 #
 # Run with: cargo deny check
 #
@@ -11,7 +11,7 @@
 #   - cargo-audit: rustsec advisory database (the canonical CVE feed for
 #     the Rust ecosystem).
 #
-# Together: the supply-chain gate enforces Ptyktos's policy that no Ptyktos
+# Together: the supply-chain gate enforces Webfold's policy that no Webfold
 # substrate crate ships a known-vulnerable dep or an incompatible license
 # without an explicit exception. Both checks fail the PR; caretaker's
 # release-pr job will not merge until they're green.
@@ -58,10 +58,10 @@ allow = [
     "CC0-1.0",
     "OpenSSL",
     "Unlicense",
-    "FSL-1.1-ALv2", # Functional Source License — Ptyktos substrate (memoryfold,
+    "FSL-1.1-ALv2", # Functional Source License — Webfold substrate (memoryfold,
                     # modelfold, etc.) is FSL-1.1-Apache-2.0. After 2 years
                     # each FSL release converts to Apache-2.0; safe to ship
-                    # Ptyktos substrate as binaries while still under FSL.
+                    # Webfold substrate as binaries while still under FSL.
 ]
 confidence-threshold = 0.93
 
@@ -69,7 +69,7 @@ confidence-threshold = 0.93
 ignore = true
 
 [bans]
-# Banned crates — keep this list SHORT. The Ptyktos substrate (memoryfold,
+# Banned crates — keep this list SHORT. The Webfold substrate (memoryfold,
 # hashtrinity, apeiron, kleis, iotadb, modelfold, verdict, guardfold,
 # telos, sangsec) is a path-dep stack, not a crates.io dep. Anything else
 # pulled from crates.io must have a justified reason.
@@ -81,20 +81,19 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
-    "https://github.com/Ptyktos/*",
-    "https://gitlab.tas.twn.network/twn/ptyktos/*",
-    "https://github.com/sanguinehost/*",
+    "https://github.com/webfold-ai/*",
+    "https://github.com/TWN-Systems/operately-rs",
     "https://github.com/sang-codspeed/*",
     "https://github.com/nautilus-modelfold/*",
     "https://github.com/orhun/*",
 ]
 
-# Local path-deps are the canonical Ptyktos substrate path; the [patch]
+# Local path-deps are the canonical Webfold substrate path; the [patch]
 # section of Cargo.toml maps all git-dep fetches to local paths. Block
 # crates-io fetches of substrate crates explicitly:
 
-# caretakers routes Ptyktos's release-management through caretaker
-# (forge-neutral maintenance control plane); the Ptyktos forge
-# (`https://github.com/Ptyktos/*`) is the trusted source.
+# caretakers routes Webfold's release-management through caretaker
+# (forge-neutral maintenance control plane); the Webfold forge
+# (`https://github.com/webfold-ai/*`) is the trusted source.
 [sources.allow-org]
-github = ["Ptyktos"]
+github = ["Webfold"]

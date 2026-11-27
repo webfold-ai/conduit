@@ -375,7 +375,7 @@ mod tests {
 
     fn scope() -> Scope {
         Scope::tenant("acme")
-            .with_user("clay")
+            .with_user("alice")
             .with_agent("intent-1")
             .with_roles(&["chat:invoke"])
     }
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(d.model, "m");
         assert_eq!(d.mode, BillingMode::Resold);
         assert_eq!(d.attribution.tenant, "acme");
-        assert_eq!(d.attribution.user.as_deref(), Some("clay"));
+        assert_eq!(d.attribution.user.as_deref(), Some("alice"));
         assert_eq!(d.attribution.agent.as_deref(), Some("intent-1"));
         assert_eq!(d.rule, 0);
     }

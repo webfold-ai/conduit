@@ -1,4 +1,4 @@
-# cargo-audit configuration for ptyktos-coding-agent.
+# cargo-audit configuration for conduit.
 #
 # Path matters: cargo-audit reads `.cargo/audit.toml`, not a root-level
 # `audit.toml`. A file at the repo root is silently ignored.
@@ -33,12 +33,8 @@ ignore = [
     "RUSTSEC-2026-0249",
 ]
 
-# Database source: the official RustSec advisory database.
-# The `git-fetch-with-cli = true` setting in ~/.cargo/config.toml means cargo-audit
-# uses the git CLI to fetch this repo, which authenticates over HTTPS to
-# GitHub. Without it, libgit2 fails to authenticate to gitlab.tas.twn.network
-# (the private mirror we use for some substrate crates) and the audit step
-# fails with "authentication required" instead of producing a result.
+# Database source: the official RustSec advisory database. `git-fetch-with-cli = true` (in the user's cargo config)
+# makes cargo-audit fetch it with the git CLI over HTTPS.
 
 # The `informational_warnings` setting means `cargo audit` exits 0 even if
 # unmaintained warnings are present (those are not vulnerabilities, just

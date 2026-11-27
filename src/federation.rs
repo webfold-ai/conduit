@@ -214,7 +214,7 @@ pub async fn call_federated_with_hooks(
 }
 
 /// Checks that the current working directory has a fresh harness recording an
-/// Operately (projects.tas.twn.network) task/project — by shelling out to
+/// Operately (an Operately instance) task/project — by shelling out to
 /// `syndesi harness state`, the exact mechanism `~/.claude/hooks/harness-gate.sh`
 /// already uses for every Claude Code tool call. Reusing it here means a
 /// federated tool call is gated by the same cached signal a human session
