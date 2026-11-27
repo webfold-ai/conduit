@@ -7,7 +7,7 @@
 //! panics instead of completing.
 //!
 //! Full create → verify project attachment → set_status → delete cycle
-//! confirmed working end to end against projects.tas.twn.network. Getting
+//! confirmed working end to end against an Operately instance. Getting
 //! here required two real fixes, both found by reading Operately's own
 //! source (app/lib/operately_web/api/tasks.ex and
 //! app/lib/operately/contextual_dates/contextual_date.ex), not by guessing:
@@ -19,7 +19,7 @@
 //! an opaque 500 with no indication of which field caused it.
 //!
 //! ```text
-//! OPERATELY_API_KEY=... OPERATELY_PROJECT_ID=ptyktos-platform-tracking-DVPQ6JFuQJuTDmcB3k6Pu0 \
+//! OPERATELY_API_KEY=... OPERATELY_PROJECT_ID=<your-project-id> \
 //!     cargo run --example operately_write_smoke_test
 //! ```
 
@@ -30,7 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = std::env::var("OPERATELY_API_KEY")
         .map_err(|_| "OPERATELY_API_KEY must be set (never hardcode it here)")?;
     let base_url = std::env::var("OPERATELY_BASE_URL")
-        .unwrap_or_else(|_| "https://projects.tas.twn.network".to_string());
+        .unwrap_or_else(|_| "https://operately.example.com".to_string());
     let project_id = std::env::var("OPERATELY_PROJECT_ID")
         .map_err(|_| "OPERATELY_PROJECT_ID must be set to a real project id")?;
 

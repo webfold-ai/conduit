@@ -1,4 +1,4 @@
-//! `conduit::tools::tree_search` — Ptyktos-native MCP tool for tree-reasoning
+//! `conduit::tools::tree_search` — Webfold-native MCP tool for tree-reasoning
 //! retrieval (per `drafts/agent-observability-stack/swot-pageindex.md`
 //! Slice 5).
 //!
@@ -11,8 +11,8 @@
 //! ## Why this lives in `conduit::tools`, not in `conduit::federation`
 //!
 //! `federation` handles upstream MCP servers — tools this gateway
-//! CALLS. `tools` is the canonical Ptyktos MCP tool surface — tools
-//! this gateway SERVES. Tree-reasoning retrieval is a Ptyktos-native
+//! CALLS. `tools` is the canonical Webfold MCP tool surface — tools
+//! this gateway SERVES. Tree-reasoning retrieval is a Webfold-native
 //! tool, not a third-party one.
 //!
 //! ## What this module does
@@ -27,8 +27,8 @@
 //!
 //! ## What this module does NOT do
 //!
-//! - LLM calls. The consumer (ptyktos-coding-agent, the bench's
-//!   `TreeIndexAdapter`, or any Ptyktos LLM caller) does the walk.
+//! - LLM calls. The consumer (conduit, the bench's
+//!   `TreeIndexAdapter`, or any Webfold LLM caller) does the walk.
 //! - Storage. The tree lives in `memoryfold::room_context_tree`.
 //!
 //! ## Adoption status
@@ -93,7 +93,7 @@ pub struct TreeSearchOutput {
     /// Cost summary (per the three-columns rule in AGENTS.md —
     /// quality, cost, baseline).
     pub cost: TreeSearchCost,
-    /// The Ptyktos standard-library agent-usage event (v1).
+    /// The Webfold standard-library agent-usage event (v1).
     /// Carries the schema id `ptyktos.agent_usage.v1`.
     pub audit_event: Option<serde_json::Value>,
 }
@@ -121,7 +121,7 @@ pub struct TreeSearchCost {
 pub const TOOL_NAME: &str = "ptyktos.tree_search";
 
 /// The tool's description (shown in `tools/list`).
-pub const TOOL_DESCRIPTION: &str = "Vectorless tree-reasoning retrieval over a Ptyktos context tree. Returns structural candidates + cost-law decisions; the consumer's LLM walker picks the top-k.";
+pub const TOOL_DESCRIPTION: &str = "Vectorless tree-reasoning retrieval over a Webfold context tree. Returns structural candidates + cost-law decisions; the consumer's LLM walker picks the top-k.";
 
 /// Sanitise + validate the input. Returns the input or a sanitised
 /// copy with defaults applied. The consumer is expected to call

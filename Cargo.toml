@@ -2,6 +2,7 @@
 name = "conduit"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 description = "Agent resource middleware: MCP federation, searchable HTTP tool registry, skill adapters, hooks, code mode, and context aggregation"
 
 [lib]
@@ -30,8 +31,8 @@ ring = "0.17"
 operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", rev = "67becec9e13439863af4ab00f66fc7018b6e6835" }
 base64 = "0.22"
 transport = { git = "https://github.com/Ptyktos/transport", features = ["native"] }
-# hashtrinity's canonical home is Ptyktos/hashtrinity on GitHub (the old
-# gitlab.tas.twn.network URL is unreachable from CI and from the build box).
+# hashtrinity's canonical home is Webfold/hashtrinity on GitHub (the old
+# former private GitLab URL is no longer used).
 # rev 2c36b99 is the exact rev kleis, memoryfold and transport pin, so exactly
 # one hashtrinity instance resolves across the graph.
 hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity", rev = "2c36b995c82c073c71df7c28b14c62665d62cbf0", features = ["derive"] }
@@ -39,21 +40,21 @@ hashtrinity = { git = "https://github.com/Ptyktos/hashtrinity", rev = "2c36b995c
 # the reader for the one-time import of a pre-taskq hcom ledger (hcom.kvlog).
 # rev a696e1d is kleis's own tip (the commit that moved its deps to GitHub) and
 # the rev memoryfold pins.
-# kleis lives in the one iotadb repo now (auth/kleis); Ptyktos/kleis is archived.
+# kleis lives in the one iotadb repo now (auth/kleis); Webfold/kleis is archived.
 kleis = { git = "https://github.com/webfold-ai/iotadb", rev = "8c7e3f34fe7076f5a84d7fc60ec4cafdc3a77b16", package = "kleis" }
 
 # Caretaker-evidence — ED25519-signed audit trail for every artifact publish.
 # Records who/what/where — never the artifact body (the sha256 in
 # ArtifactPublishedEvent is the content-addressed handle, the actual
-# bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
-# crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
+# bytes live in the kleis::kvlog blob store). webfold-ai/caretaker@e99755f; the
+# crate depends on crates.io only (its workspace-level private-mirror hashtrinity entry
 # is not used by this member, so it is never fetched).
 caretaker-evidence = { git = "https://github.com/webfold-ai/caretaker", rev = "04b9da5abbedf50635c9ba5d2822fb62f9367a92" }
 
 # ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
 # `tool_registry` uses to screen caller arguments before they egress to a
-# provider. Lives in the Ptyktos/aim workspace; rev is aim's tip (1ab27ad) at
-# the time of pinning, and the crate has no path or gitlab deps of its own.
+# provider. Lives in the webfold-ai/aim workspace; rev is aim's tip (1ab27ad) at
+# the time of pinning, and the crate has no path or private-mirror deps of its own.
 ptyktos-redact = { git = "https://github.com/webfold-ai/aim", rev = "1ab27ad9bfe8b25d95beec8a11da32813e6a709f" }
 
 # ed25519-compact — used by catalog_server.rs to construct the ED25519
@@ -66,7 +67,7 @@ rquickjs = { version = "0.11", features = ["full-async", "parallel"] }
 oxc = { version = "0.114", features = ["semantic", "transformer", "codegen"] }
 # agent_loop_dispatch.rs: this crate's real (first) implementation of
 # agent_loop::dispatch::McpDispatch (TIM-SPEC.md T10), a thin wrapper over
-# federation::call_federated. The retired Ptyktos/agent-loop repo no longer exists; its core
+# federation::call_federated. The retired Webfold/agent-loop repo no longer exists; its core
 # (action/turn/gate/tool_loop/dispatch) was absorbed into the intent repo, which now lives in
 # webfold-ai/webfold-coding-agent as crates/intent/crates/intent-agent/vendor/agent_loop. The
 # `agent-loop` package there is the leaf crate (serde_json only), so this takes it directly rather
@@ -97,12 +98,12 @@ iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "d3b8214895e5
 
 # telos-policy — the Cedar + GoRules ZEN + P&L engine behind
 # `conduit::telos_gate` (tools/call gating); `PolicyEngine::authorize` is async.
-# Ptyktos/telos@e2aed4b is the newest rev whose telos-policy resolves without
+# webfold-ai/telos@e2aed4b is the newest rev whose telos-policy resolves without
 # sibling or absolute path deps (from f449f9e on it declares
-# `apeiron = { path = "/home/ctown/orca/apeiron" }` and `../../hashtrinity`,
+# `apeiron = { path = "../apeiron" }` and `../../hashtrinity`,
 # which cannot resolve from a git dependency). This is telos-policy directly,
 # not the telos-client facade: telos-client (and telos-receipt) depend on
-# memoryfold at gitlab.tas.twn.network, which neither [patch] nor cargo source
+# memoryfold at a private mirror, which neither [patch] nor cargo source
 # replacement can redirect without a vendored lockfile, and the gate never uses
 # the receipt persistence that dependency exists for.
 telos-policy = { git = "https://github.com/webfold-ai/telos", rev = "c9c2c0f9a89ec5434ff57b1e0c90f6fa6f099e07" }
@@ -125,7 +126,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io
 
 [features]
 default = []
-# Ptyktos PageIndex tree-reasoning MCP tool types (`conduit::tools::tree_search`).
+# Webfold PageIndex tree-reasoning MCP tool types (`conduit::tools::tree_search`).
 # Pure serde types: the module mentions memoryfold only in docs, so enabling this
 # adds no dependency.
 tree-search = []

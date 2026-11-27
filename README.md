@@ -3,7 +3,7 @@
 Conduit is the Rust integration layer between agent runtimes and tools, skills,
 and context services. It combines the former `agent-skill` adapter crate with
 MCP federation, a generic HTTP tool registry, code mode, hooks, and the existing
-Ptyktos artifact/context surfaces.
+Webfold artifact/context surfaces.
 
 ## Capabilities
 
@@ -11,7 +11,7 @@ Ptyktos artifact/context surfaces.
 |---|---|---|
 | Local MCP tools over stdio | `federation`, `client` | Implemented |
 | HTTP tool endpoints, searchable catalog, credential injection, call receipts | `tool_registry`, `catalog_server` | Hosted service |
-| Ptyktos skill/schema adapters (Addy Osmani, Hallmark, Matt Pocock, ECC, System Design Primer) | `agent_skill` | Folded into this crate |
+| Webfold skill/schema adapters (Addy Osmani, Hallmark, Matt Pocock, ECC, System Design Primer) | `agent_skill` | Folded into this crate |
 | TypeScript code mode over a tool catalog | `codemode` | Implemented |
 | Caller-side hooks, audit records, redaction examples | `hooks` | Implemented |
 | Artifact server | `artifact` | Implemented (kleis kvlog storage) |
@@ -49,7 +49,7 @@ Admin API:
 - `GET /v1/admin/catalog/sources/apis-guru?q=...&limit=25` to search the maintained APIs.guru directory, and `POST /v1/admin/catalog/sources/apis-guru/import` with `{api_id, version, category?, tenant_id?, credential?, additional_credentials?}` to import a selected version. Automatic directory imports require the OpenAPI document to declare a CC0 license.
   Imports JSON, URL-encoded forms, multipart, plain text, and XML request bodies. Represent a multipart upload inside `body` as `{ "$file": { "filename": "report.pdf", "content_type": "application/pdf", "base64": "JVBERi0..." } }`; decoded files total at most 32 MiB per call.
 - OAuth bindings can be connected by an authenticated customer through
-  `POST /v1/catalog/oauth/start` on Ptyktos API, which returns an authorization
+  `POST /v1/catalog/oauth/start` on Webfold API, which returns an authorization
   URL. Configure `CONDUIT_OAUTH_REDIRECT_URI` as the public
   `https://<api-host>/v1/catalog/oauth/callback`; the callback is proxied back to
   Conduit and stores returned tokens in the encrypted tenant credential store.
@@ -104,7 +104,7 @@ written back to the encrypted credential store. OAuth registration requires
 `CONDUIT_MASTER_KEY_HEX`.
 
 Tenant-owned entries use `tenant_id`; the API derives the tenant from the
-verified Ptyktos API key and forwards tenant and account identity in
+verified Webfold API key and forwards tenant and account identity in
 `x-ptyktos-tenant` and `x-ptyktos-member`. Entries without a tenant are shared.
 Membership roles are `owner`, `admin`, `member`, and `viewer`; optional
 `tool_ids` restrict non-owner/admin members to named tools. Set
@@ -115,7 +115,7 @@ Conduit publishes a Transport dialkey record when `CONDUIT_DIALKEY` is set.
 Set `CONDUIT_DIALKEY_IP` when the bind address is not the externally reachable
 address. `/health` reports service readiness and catalogue counts; admin-authenticated
 `/metrics` exposes uptime, call/failure totals, and credential-encryption status.
-To surface Conduit in Ptyktos OpsFold, set `PTYKTOS_API_URL` and
+To surface Conduit in Webfold OpsFold, set `PTYKTOS_API_URL` and
 `PTYKTOS_OPS_TOKEN` in Conduit, and the same `PTYKTOS_OPS_TOKEN` in the API.
 The API heartbeat receiver enforces the token whenever it is configured.
 
@@ -145,7 +145,7 @@ not retried. SIGINT/SIGTERM stops the driver between passes. Admin
 log lines carry counts only, never task content or the token.
 
 The hosted service persists tool/skill definitions and encrypts managed
-credentials at rest. The Ptyktos API verifies caller identity, chooses the tenant from verified API-key
+credentials at rest. The Webfold API verifies caller identity, chooses the tenant from verified API-key
 metadata, enforces plan gates, and bills calls. Keep the service private: its
 tenant header is trusted from that authenticated API boundary. Tool definitions
 must come from trusted administrators and the deployment must enforce outbound

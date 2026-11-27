@@ -1,7 +1,7 @@
 //! `conduit::telos_gate` — Cedar + GoRules ZEN policy gate on
 //! `tools/call` (and optionally `tools/list`).
 //!
-//! Per the Ptyktos agent-observability plan (Phase 5.2,
+//! Per the Webfold agent-observability plan (Phase 5.2,
 //! `~/projects/ptyktos/drafts/agent-observability-stack/README.md`).
 //! Mirrors `ai-gateway::pipelines::telos_gate` (the chat-completion
 //! path) so the same policy bundle gates both the model call AND
@@ -16,12 +16,12 @@
 //!
 //! ## Upstream API this is written against
 //!
-//! `telos_policy::PolicyEngine` (Ptyktos/telos@e2aed4b): `authorize` is
+//! `telos_policy::PolicyEngine` (webfold-ai/telos@e2aed4b): `authorize` is
 //! `async` and returns a [`telos_policy::Decision`] of
 //! `{allowed, layer, reason, policy_versions}`. This module depends on
 //! `telos-policy` directly rather than the `telos-client` facade: the facade
 //! only adds receipt persistence through `memoryfold`, which this gate never
-//! uses, and `telos-client` pulls `memoryfold` from gitlab.tas.twn.network.
+//! uses, and `telos-client` pulls `memoryfold` from a private mirror.
 //!
 //! That `Decision` has exactly two outcomes — allowed or denied. There is no
 //! "allowed, but needs approval" signal in it, so [`ToolGateDecision::
@@ -44,7 +44,7 @@ use thiserror::Error;
 pub struct ToolGateConfig {
     /// Path to the `margin` checkout containing `policies/cedar/margin.cedar`.
     /// When `None`, the bundled permit-by-default Cedar + unlimited ZEN
-    /// rulesets are used (Ptyktos default).
+    /// rulesets are used (Webfold default).
     pub margin_repo_root: Option<PathBuf>,
     /// ZEN spend-band `purpose` — matches the chat path's `purpose`
     /// so the same accounting row covers both the model call and

@@ -108,7 +108,7 @@ Ordered by dependency, not by domain. Each step names the real file it touches.
 4. **Make `Switchyard` real, not theoretical.** Wire at least one actual reachable Small-tier endpoint (or explicitly document "not yet reachable, `Flagged` verdicts fall through to Frontier" as the honest current state — which is what `syndesi`'s wiring this session already does correctly).
 
    **UPDATE 2026-09-21 (T3): single real tier wired and verified; still not multi-tier.** What was actually checked and done, not assumed:
-   - **Reachability, checked directly, not guessed.** `10.0.63.10:8081` (the local LFM2.5-8B-A1B endpoint `modelfold::auto::switchyard`'s own doc comments describe) is unreachable from this machine right now — confirmed with a direct TCP connect attempt, "No route to host" on the *whole box*, not just that port (same result on port 22, matching this session's earlier SSH finding — this network has no route to that subnet at all, it isn't a firewalled port). Internet egress is fine (`api.minimax.io`, `api.moonshot.ai`, `open.bigmodel.cn`, `opencode.ai`, `api.openai.com`, `api.anthropic.com` all TCP-reachable on 443), but no cloud API key (`MINIMAX_API_KEY`/`MOONSHOT_API_KEY`/`ZHIPU_API_KEY`/`OPENCODE_API_KEY`/etc.) exists anywhere checkable in this environment — not in shell env, not in a repo `.env`/docker-compose, no running gateway process to inspect. So there is currently no cloud tier this session could authenticate against either.
+   - **Reachability, checked directly, not guessed.** `127.0.0.1:8081` (the local LFM2.5-8B-A1B endpoint `modelfold::auto::switchyard`'s own doc comments describe) is unreachable from this machine right now — confirmed with a direct TCP connect attempt, "No route to host" on the *whole box*, not just that port (same result on port 22, matching this session's earlier SSH finding — this network has no route to that subnet at all, it isn't a firewalled port). Internet egress is fine (`api.minimax.io`, `api.moonshot.ai`, `open.bigmodel.cn`, `opencode.ai`, `api.openai.com`, `api.anthropic.com` all TCP-reachable on 443), but no cloud API key (`MINIMAX_API_KEY`/`MOONSHOT_API_KEY`/`ZHIPU_API_KEY`/`OPENCODE_API_KEY`/etc.) exists anywhere checkable in this environment — not in shell env, not in a repo `.env`/docker-compose, no running gateway process to inspect. So there is currently no cloud tier this session could authenticate against either.
    - **What got configured, in `config.yaml`:** a new `switchyard` pipeline using `PluginConfig::SwitchyardRouter` over the *same three providers* the `default` `ModelRouter` pipeline already calls (`minimax-m3`, `kimi-k3`, `glm-4-6`), each explicitly tagged `tier: small`. This is a single flat tier, not fabricated multi-tier — there is no Medium/Frontier endpoint configured because none was found reachable. `Switchyard::route` with only one tier present always resolves to one of these three; there is no real escalation ladder yet.
    - **Verified how, honestly.** No live authenticated call to a real cloud vendor was made — no key existed to attempt one. Instead: (1) fixed a real bug found while wiring this — `src/pipelines/switchyard/` (a stale, superseded duplicate `Switchyard`/`Guard` reimplementation from 19–20 Sep) was colliding with the current `src/pipelines/switchyard.rs` (the correct, live implementation that re-exports `modelfold::auto::switchyard` directly), a hard `E0761` module-collision compile error — deleted the stale directory. (2) Disabled `pipelines::auto` (`pub mod auto;` in `src/pipelines/mod.rs`), a disconnected, uncommitted, never-compiling duplicate of `modelfold::auto` itself (missing `rayon` dependency, a broken `crate::boost` import path) that nothing else references — confirmed via grep before touching it. (3) With those two fixed, built a `tests/switchyard_live_wire_test.rs` integration test that constructs a real `GatewayConfig` with the new `switchyard` pipeline shape, serves it through the *real* `hub_lib::routes::create_router` (the same entry point `main.rs` uses — including the `/api/v1` nest and `x-traceloop-pipeline` header steering), and sends a real HTTP `POST /api/v1/chat/completions` over a real bound TCP loopback listener (`wiremock`) standing in for the provider. This passed for real (`test result: ok. 1 passed`), proving the full plumbing — router → `switchyard_chat_completions` → `Switchyard::route` → `ModelRegistry::get` → `OpenAIProvider::chat_completions`'s real `reqwest` client → real HTTP round trip → response surfaced to the caller — actually works, not just typechecks. A second, `#[ignore]`d test in the same file hits a real MiniMax endpoint when `MINIMAX_API_KEY` is exported (this repo's existing `RECORD_MODE`-style convention); it was not run this session because no key exists here, and it says so in its own `#[ignore]` reason rather than silently skipping.
    - **The remaining, honest gap, discovered mid-task and explicitly not fixed here:** the real `ai-gateway` repo currently cannot run `cargo build`/`cargo test` end-to-end at all, for reasons unrelated to Switchyard. Two independent pre-existing problems, both from earlier (uncommitted) session work: (a) the pinned toolchain (`rust-toolchain.toml`, rustc 1.88) can't build `headroom-core`'s pinned `tree-sitter = "=0.27.0"` (needs rustc ≥1.90) at all — dependency resolution fails before rustc even runs; (b) under a newer toolchain that gets past that, the `telos-client` git dependency (for `PluginConfig::TelosGate`) pulls axum 0.7 while `hub` itself uses axum 0.8, and that produces real `E0277` type errors in the `TelosGate`, `ToolFederation`, and `SpendLedger` plugin branches of `src/pipelines/pipeline.rs` (their `.layer()`/`.merge()` calls). Both are T2-era (TelosGate/HeadroomCompress/ToolFederation) dependency-pinning problems, not Switchyard's, and were left alone — fixing them means either bumping the toolchain pin (affects the Docker image and everything else that assumes 1.88) or re-pinning `telos-client`'s/`headroom-core`'s own transitive deps, both real decisions outside T3's mandate. The Switchyard-specific verification above was run in an isolated scratch copy of the repo with *only* those three already-broken, unrelated plugin branches stubbed to no-ops (not touching any Switchyard code) so the rest of the crate could compile — the real repo's working tree was left with just the two safe, in-scope fixes (stale `switchyard/` dir removed, dead `pipelines::auto` disabled).
@@ -193,8 +193,8 @@ The risk named in the request was: low success rate, not fast, does not generali
       `edr_advisory_decision_completes_under_10ms` (src/lib.rs) proves the decision itself is
       sub-10ms with `std::time::Instant`, warming the cached `Engine` up first so the one-time
       `distill` cost isn't counted against the 4.2.7/4.3.4 bar. `tim = { git =
-      "https://github.com/Ptyktos/tim" }` added to `sangsec/Cargo.toml` (sangsec's own `modelfold`
-      dependency stays pinned to the gitlab.tas.twn.network fork — a real, documented duplicate
+      "https://github.com/webfold-ai/tim" }` added to `sangsec/Cargo.toml` (sangsec's own `modelfold`
+      dependency stays pinned to a private fork — a real, documented duplicate
       git-source build cost, not a type-safety risk, since tim's public API never leaks a
       `modelfold` type). talon's CLI (`src/bin/talon.rs`, `"edr"` dispatch arm) prints the advisory
       label suffixed `(advisory: …)`, clearly separate from the real `ISOLATE`/`inspect` mark, and
@@ -218,7 +218,7 @@ The risk named in the request was: low success rate, not fast, does not generali
       Review-rate is queryable over time. Only then start `agent-loop`.
 - [x] T6 — Re-run SWOT, update TIM-SPEC.md. See Part 5.
 - [x] T7 — **NO-FIT FINDING, investigated 2026-09-21, nothing shipped into `agent-loop`.**
-      Cloned `github.com/Ptyktos/agent-loop` fresh and read every file before writing any code
+      Cloned `github.com/webfold-ai/agent-loop` fresh and read every file before writing any code
       (per this task's mandatory first step). Full file inventory of the repo, checked via
       `git log --all --diff-filter=A --name-only`: `Agent_loop.s` (56-line pseudocode comment
       block), `agent_loop_elf_emitter.py` (469-line Python script that hand-writes x86-64 machine
@@ -265,8 +265,8 @@ The risk named in the request was: low success rate, not fast, does not generali
       `agent-loop` was investigated per Part 3 item 5's ordering and found not to be a third
       consumer, which is a different, equally valid outcome from "shipped."
 - [x] T8 — **SHIPPED, 2026-09-21. Third real consumer: `syndesi`'s own per-step tool-dispatch
-      loop** (`github.com/Ptyktos/syndesi`, canonical local clone
-      `/home/ctown/projects/twn-group/syndesi` — the real, production Rust "textfold TUI agent"
+      loop** (`github.com/webfold-ai/syndesi`, canonical local clone
+      `syndesi` — the real, production Rust "textfold TUI agent"
       this ecosystem runs day to day, correctly distinguished this session from the bare-metal
       ELF `agent-loop` experiment T7 closed as a no-fit). Investigated first, per this task's own
       instruction, before writing any code: read `main.rs`'s `handle_key`/`spawn_llm`/
@@ -312,10 +312,10 @@ The risk named in the request was: low success rate, not fast, does not generali
         the existing `boostfold` feature (matching `mcp.rs`'s/`token_fold.rs`'s established
         convention for modelfold-heavy code in this crate), with an always-available
         `#[cfg(not(feature = "boostfold"))]` no-op returning `None` so the call site in `main.rs`
-        needs no feature-gating of its own. `tim = { git = "https://github.com/Ptyktos/tim" }`
+        needs no feature-gating of its own. `tim = { git = "https://github.com/webfold-ai/tim" }`
         added to `syndesi/Cargo.toml`, accepting the same documented duplicate-modelfold-build
         cost `sangsec`'s T4 integration already accepted (tim's own Cargo.toml intentionally
-        points at the standalone `github.com/Ptyktos/modelfold`, not syndesi's pinned
+        points at the standalone `github.com/webfold-ai/modelfold`, not syndesi's pinned
         fold-monorepo revision — checked in tim's own Cargo.toml comment, not assumed).
       - **Verified, not assumed.** `CARGO_INCREMENTAL=0 cargo check --features boostfold -j2`:
         real `Finished` marker, zero `error[`. Three new tests in `bash_advisory.rs`
@@ -374,7 +374,7 @@ The risk named in the request was: low success rate, not fast, does not generali
       (agent.rs 8,863 lines, main.rs 11,057 lines, mcp.rs 5,916 lines).
       - **The real boundary found, not assumed.** `mcp.rs`'s MCP-upstream federation
         mechanics were already fully extracted — into `conduit` (`client.rs`/`federation.rs`,
-        landed well before this task, `Ptyktos/syndesi#14`) — so there was nothing left there
+        landed well before this task, `Webfold/syndesi#14`) — so there was nothing left there
         for `agent-loop` to take; only `mcp.rs`'s native-tool-serving switchboard remains
         local, by design, and it is not "the loop." `loop_/control.rs`'s `plan_turn` had zero
         coupling to `mcp`/`gate`/`guardrail`/`agent` — its only real dependency was
@@ -389,7 +389,7 @@ The risk named in the request was: low success rate, not fast, does not generali
         (`agent_loop::gate::PolicyGate`, `agent_loop::tool_loop::ToolLoopHost`) that `State`
         implements through a small `StateWithUi` adapter, rather than either force-moving
         `State` itself or declining to touch the deepest, most valuable part.
-      - **Shipped in `github.com/Ptyktos/agent-loop`:** the repo's prior content (the ELF
+      - **Shipped in `github.com/webfold-ai/agent-loop`:** the repo's prior content (the ELF
         emitter, unmodified, zero live dependents per T7's finding) moved to `legacy/`, not
         deleted. New root: a real Cargo crate — `action` (CodeAction/ActionResult/Permissions/
         ToolRunner + parsing, with an `ImagePreview` trait seam replacing a direct call into
@@ -402,7 +402,7 @@ The risk named in the request was: low success rate, not fast, does not generali
         `PendingToolLoop`/`run_tool_batch` ran), and `dispatch` (`McpDispatch`, a documented,
         **not-yet-wired** seam shaped to match `conduit::federation::call_federated` — see the
         honest gap below). 29 tests, all passing.
-      - **Shipped in `github.com/Ptyktos/syndesi`:** `agent-loop` added as a git dependency
+      - **Shipped in `github.com/webfold-ai/syndesi`:** `agent-loop` added as a git dependency
         (pinned `rev`). `agent::coder`'s `CodeAction`/`ActionResult`/`Permissions`/
         `ToolRunner`/parsing helpers are now re-exports of `agent_loop::action` — every
         existing `gateway::agent::coder::*` call site (`gate.rs`, `mcp.rs`, `web_backend.rs`,
@@ -534,11 +534,11 @@ The risk named in the request was: low success rate, not fast, does not generali
 ### What's real, right now, verified — not claimed
 
 - `conduit`'s codemode.rs: sandboxed TypeScript execution over the federated MCP catalog, real tests passing.
-- `tim` (github.com/Ptyktos/tim): typed `Choice` derive, `Verdict::{Act,Review,Escalate}` over `modelfold`'s real `ConsensusVerdict`. Three real, independently-verified consumers:
+- `tim` (github.com/webfold-ai/tim): typed `Choice` derive, `Verdict::{Act,Review,Escalate}` over `modelfold`'s real `ConsensusVerdict`. Three real, independently-verified consumers:
   - `ai-gateway`: `SwitchyardRouter` live over 3 real reachable providers (honest single-tier, no fabricated Medium/Frontier), proven with a real `wiremock` HTTP round-trip test, not just a type-check.
   - `sangsec`: advisory-only EDR category classifier. Proven end-to-end on two real (non-fabricated-for-this-purpose) inputs — a clean live snapshot of an actual machine (0 findings, 0 tim decisions, correctly) and the test suite's own real reverse-shell fixture (1 finding, tim correctly said `Act`/`command-and-control`, verdict actually persisted and confirmed via direct query of the real db). Deterministic enforcement (`isolated`/`kill_cmd`) is provably unchanged.
   - `syndesi` (**new, T8**): advisory-only bash-command risk label (`gateway::bash_advisory`) appended to the real tool-result log line in `main.rs`'s `execute_action_ext`, computed strictly after the real `gate::check_local`/`gate_and_guardrail_check`/`ToolRunner::run_with_permissions` stack has already fully decided whether and how the command runs. `cargo check --features boostfold` real `Finished`, 3 new tests passing including a real measured sub-10ms timing assertion, and the 4 pre-existing unrelated test failures in the crate (`dcg.rs`, `agent::eval`, `mcp::server`'s evidence-id format) confirmed via `git stash` to exist identically with T8's changes removed — not introduced by this consumer.
-- `github.com/Ptyktos/headroom`: a real, necessary fork (not a detour) — upstream's unconditional `rusqlite` was structurally blocking `ai-gateway` from building at all.
+- `github.com/webfold-ai/headroom`: a real, necessary fork (not a detour) — upstream's unconditional `rusqlite` was structurally blocking `ai-gateway` from building at all.
 
 ### SWOT vs. the original goal
 
@@ -569,7 +569,7 @@ The risk named in the request was: low success rate, not fast, does not generali
 
 ### Addendum — T7: `agent-loop` investigated, genuine no-fit (2026-09-21)
 
-**What was checked, not assumed.** `github.com/Ptyktos/agent-loop` was cloned fresh and every file
+**What was checked, not assumed.** `github.com/webfold-ai/agent-loop` was cloned fresh and every file
 read before any code was written. The entire repo is: `Agent_loop.s` (a 56-line pseudocode/comment
 file), `agent_loop_elf_emitter.py` (a 469-line Python script that writes x86-64 machine bytes and
 an ELF header directly), `agent_loop.elf` (the resulting 4,859-byte static binary, confirmed via
@@ -624,7 +624,7 @@ it.
 ### Addendum — T8: `syndesi`'s tool-dispatch loop, real third consumer shipped (2026-09-21)
 
 **The fresh candidate T7 said was needed.** The user directed this session at `syndesi`
-(`github.com/Ptyktos/syndesi`, canonical local clone `twn-group/syndesi`) — the real, production
+(`github.com/webfold-ai/syndesi`, canonical local clone `twn-group/syndesi`) — the real, production
 Rust agent loop this ecosystem runs (a "textfold TUI agent — opencode replacement", per its own
 `Cargo.toml` description), correctly distinguished from the bare-metal ELF `agent-loop` experiment
 T7 closed. Investigated the real per-step action-execution/dispatch flow before writing anything:
@@ -672,7 +672,7 @@ already flows into the session transcript and the `tool_result` hcom/iotadb even
 unread by the new code. Gated behind the crate's existing `boostfold` feature (the established
 convention for modelfold-heavy code here, matching `mcp.rs`/`token_fold.rs`), with an
 always-available no-op fallback so the no-`boostfold` build needs no cfg at the call site.
-`tim = { git = "https://github.com/Ptyktos/tim" }` added to `syndesi/Cargo.toml`.
+`tim = { git = "https://github.com/webfold-ai/tim" }` added to `syndesi/Cargo.toml`.
 
 **Verified, not assumed.** `CARGO_INCREMENTAL=0 cargo check --features boostfold -j2`: real
 `Finished` marker, zero `error[`. Three new tests in `bash_advisory.rs` all pass, including a real
@@ -718,10 +718,10 @@ alongside LLM routing and security triage).
 **Not a `tim` integration — an architecture extraction, explicitly separated by the user from
 T7/T8's `tim`-consumer work.** The user's own framing: "lift the syndesi agent loop into the
 agent loop repo... half this work is meant to be around telos/conduit working with the agent
-loop. Syndesi is just one part." `github.com/Ptyktos/agent-loop` — confirmed by T7 to be a
+loop. Syndesi is just one part." `github.com/webfold-ai/agent-loop` — confirmed by T7 to be a
 469-line Python script hand-emitting x86-64 machine code into a static ELF binary, zero Rust,
 zero `Cargo.toml`, zero live dependents — is now a real, standalone, reusable Rust crate holding
-`github.com/Ptyktos/syndesi`'s actual, working agent-loop machinery, generalized behind two new
+`github.com/webfold-ai/syndesi`'s actual, working agent-loop machinery, generalized behind two new
 traits so a non-syndesi host (a `telos`-native policy engine, a `conduit`-native tool-dispatch
 loop — T10's job) can plug in without depending on syndesi at all.
 
@@ -774,7 +774,7 @@ syndesi's monolith, each with a different amount of real coupling:
 **MCP federation: already extracted, correctly left alone.** `mcp.rs`'s actual MCP-upstream
 wire-protocol/federation mechanics (stdio JSON-RPC framing, catalog building) were **already**
 fully moved into `conduit` (`client.rs`/`federation.rs`) before this task started — landed and
-wired, `Ptyktos/syndesi#14`. There was nothing left there for `agent-loop` to extract. What
+wired, `Webfold/syndesi#14`. There was nothing left there for `agent-loop` to extract. What
 remains local to `mcp.rs` — `call_tool_inner`'s big native-tool-serving switchboard (session
 context, memory routes, company/fleet/artifact tools, syndesi's own internal `federation_*`
 runtime-scheduling concept, a false-friend name collision with MCP federation) — is thousands of
@@ -787,13 +787,13 @@ give the trait a call site. Building that wiring anyway would have repeated T7's
 mode (manufacturing a fit) one layer removed.
 
 **What shipped, where.**
-- `github.com/Ptyktos/agent-loop`: prior content (`Agent_loop.s`, the Python ELF emitter, the
+- `github.com/webfold-ai/agent-loop`: prior content (`Agent_loop.s`, the Python ELF emitter, the
   emitted binary, `bench/`, the old README) moved unmodified to `legacy/` (not deleted — T7's
   finding is preserved, not erased). New root: a real Cargo crate, `action`/`turn`/`gate`/
   `tool_loop`/`dispatch` modules as described above, 29 tests, all passing. Two commits
   (`6b09bc4` the extraction, `59ea740` a `pub`-visibility fix for `wildcard_match` found while
   wiring syndesi's own existing glob test against it), pushed to `main`.
-- `github.com/Ptyktos/syndesi`: `agent-loop` added as a pinned-`rev` git dependency.
+- `github.com/webfold-ai/syndesi`: `agent-loop` added as a pinned-`rev` git dependency.
   `agent::coder` re-exports `agent_loop::action`'s types instead of defining them; every
   existing `gateway::agent::coder::*` call site across the crate resolves unchanged.
   `execute_action_ext`/`run_tool_batch` now delegate to `agent_loop::gate::dispatch_action`/

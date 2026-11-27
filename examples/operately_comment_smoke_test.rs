@@ -8,7 +8,7 @@ use conduit::task_bus::TaskProvider;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = std::env::var("OPERATELY_API_KEY")?;
     let base_url = std::env::var("OPERATELY_BASE_URL")
-        .unwrap_or_else(|_| "https://projects.tas.twn.network".to_string());
+        .unwrap_or_else(|_| "https://operately.example.com".to_string());
     let project_id = std::env::var("OPERATELY_PROJECT_ID")?;
 
     let provider = conduit::task_bus::OperatelyProvider::new(&base_url, &token);

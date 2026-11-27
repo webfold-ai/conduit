@@ -41,7 +41,7 @@
 //! operator and the hosted service run the same binary, and the routing decision
 //! that picks a provider for a capability is the one the gateway already makes.
 //!
-//! Conduit does not speak Stripe either. `Ptyktos/payments` owns money —
+//! Conduit does not speak Stripe either. `Webfold/payments` owns money —
 //! `payments-amount` for integer amounts, `payments-psp::Collector` as the only
 //! place a PSP is named, `payments-ledger` as the only writer,
 //! `entitlement-journal` for the append-only fold. This module prices and
@@ -316,7 +316,7 @@ impl UsageEvent {
     }
 
     /// The neutral record a billing system consumes. **Not** a Stripe body:
-    /// conduit prices and attributes, `Ptyktos/payments` charges. The field
+    /// conduit prices and attributes, `Webfold/payments` charges. The field
     /// names are the ones `entitlement-journal` folds over (party, quantity,
     /// external id, evidence); `payments-psp::Collector` is the only place a PSP
     /// is named, and it is not named here.
@@ -458,7 +458,7 @@ mod tests {
     fn attr() -> BillingAttribution {
         BillingAttribution {
             tenant: "acme".into(),
-            user: Some("clay".into()),
+            user: Some("alice".into()),
             agent: Some("intent-1".into()),
             price_micros: 0,
             tool_id: "gateway.chat".into(),
