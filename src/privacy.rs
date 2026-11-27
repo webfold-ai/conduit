@@ -41,6 +41,22 @@ fn labels(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Redact-on-write for text that is about to be stored: every detected span is replaced by its kind
+/// label, and a refusal by the redactor stores a fixed placeholder rather than the text. Unlike
+/// [`labels`], which reads a refusal as "nothing found" (right for screening a request that is
+/// going to be refused anyway), a refusal here means the text could not be scanned, and unscanned
+/// text is not written.
+pub fn redact_text(text: &str) -> String {
+    // Secrets first (`conduit-redact`, lifted from atlas-redact: entropy, ~310 provider rules, prefixes,
+    // credentialed URIs, DSNs, KEY=value), then PII (`ptyktos-redact`). The PII engine does not detect a
+    // GitHub token at all and refuses an AWS key id, so it cannot be the only layer on a write path.
+    let text = conduit_redact::redact(text).text;
+    match engine().redact(text.as_bytes()) {
+        Ok(spans) => render(&text, &spans),
+        Err(_) => "[unscannable: withheld]".to_string(),
+    }
+}
+
 /// Returns true if any key or scalar value contains a detected span.
 pub fn contains_sensitive(value: &Value) -> bool {
     match value {

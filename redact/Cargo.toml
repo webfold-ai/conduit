@@ -1,0 +1,17 @@
+[workspace]
+members = []
+# Own workspace, like conduit-mcp and taskq: `cargo test` here builds the redactor alone.
+
+[package]
+name        = "conduit-redact"
+version     = "0.1.0"
+edition     = "2021"
+description = "Secret redaction for text about to be stored: layered scrubbing (Shannon entropy, vendored betterleaks rules, provider prefixes, credentialed URIs, connection strings, bounded credential key/value) with JSON-aware traversal. String in, redacted string out; no I/O, no async. Lifted from atlas-redact (see LIFTED-FROM.md)."
+license     = "Apache-2.0"
+
+[lib]
+name = "conduit_redact"
+
+[dependencies]
+regex = "1"
+serde_json = "1"
