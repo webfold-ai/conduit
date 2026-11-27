@@ -17,6 +17,19 @@ pub struct Messages {
     pub assistant: u64,
 }
 
+/// Who and where, as the ingester states it. The transcript does not know its organisation, fleet,
+/// device or API key; whoever ingests it does, so these are tags on the record, empty when unstated.
+/// `key_id` is an identifier of a key, never the key (`events::check_tags` rejects a secret-shaped one).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attrs {
+    pub org: String,
+    pub fleet: String,
+    pub device: String,
+    pub key_id: String,
+    pub project: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionRecord {
     /// `{source}:{session}`: the harness name keeps two harnesses' ids from colliding.
@@ -49,6 +62,11 @@ pub struct SessionRecord {
     /// Usage keyed by the UTC day of the response that reported it, so a session spanning midnight
     /// is split where it happened rather than booked to its last day.
     pub usage_by_day: BTreeMap<String, Usage>,
+    /// Day then model, so a cost per day is exact rather than priced at the session's last model.
+    #[serde(default)]
+    pub usage_by_day_model: BTreeMap<String, BTreeMap<String, Usage>>,
+    #[serde(default)]
+    pub attrs: Attrs,
 }
 
 impl SessionRecord {
@@ -98,6 +116,8 @@ pub fn fold(records: &[&Canonical]) -> Option<SessionRecord> {
         usage: Usage::default(),
         usage_by_model: BTreeMap::new(),
         usage_by_day: BTreeMap::new(),
+        usage_by_day_model: BTreeMap::new(),
+        attrs: Attrs::default(),
     };
     for r in records {
         if !r.ts.is_empty() {
@@ -142,10 +162,19 @@ pub fn fold(records: &[&Canonical]) -> Option<SessionRecord> {
         if let Some(u) = r.usage {
             s.responses += 1;
             s.usage += u;
-            let key = if r.model.is_empty() { "unknown" } else { r.model.as_str() };
+            let key = if r.model.is_empty() {
+                "unknown"
+            } else {
+                r.model.as_str()
+            };
             *s.usage_by_model.entry(key.to_string()).or_default() += u;
             if let Some(day) = r.ts.get(..10) {
                 *s.usage_by_day.entry(day.to_string()).or_default() += u;
+                *s.usage_by_day_model
+                    .entry(day.to_string())
+                    .or_default()
+                    .entry(key.to_string())
+                    .or_default() += u;
             }
         }
     }
@@ -169,7 +198,11 @@ pub fn fold_all(records: &[Canonical]) -> Vec<SessionRecord> {
 /// The first non-empty line, cut to 120 characters, then redacted. Cut first, so the redactor
 /// never sees (and a span never straddles) a megabyte pasted into a prompt.
 fn title_of(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     let cut: String = line.chars().take(120).collect();
     if cut.is_empty() {
         return cut;
