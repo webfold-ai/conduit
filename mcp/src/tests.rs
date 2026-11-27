@@ -159,11 +159,11 @@ fn malformed_messages_are_answered_not_dropped() {
 fn an_unknown_method_is_method_not_found_and_the_id_comes_back_as_it_was_sent() {
     let s = Fake::new();
     for id in [json!(1), json!("abc"), json!(0), json!(null)] {
-        let line = json!({"jsonrpc": "2.0", "id": id, "method": "resources/list"}).to_string();
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": "sampling/createMessage"}).to_string();
         let r = reply(&s, &line);
         assert_eq!(err_code(&r), code::METHOD_NOT_FOUND);
         assert_eq!(r["id"], id);
-        assert!(r["error"]["message"].as_str().unwrap().contains("resources/list"));
+        assert!(r["error"]["message"].as_str().unwrap().contains("sampling/createMessage"));
     }
 }
 
@@ -212,4 +212,28 @@ fn an_existing_descriptor_and_result_are_adopted_as_they_are() {
     assert!(!ToolResult::from_json(&json!({"content": []})).unwrap().is_error);
     assert!(ToolResult::from_json(&json!({"isError": false})).is_err(), "no content is a server bug, not a result");
     assert!(ToolResult::from_json(&json!({"content": "text"})).is_err());
+}
+
+#[test]
+fn a_clients_response_is_ignored_and_optional_capabilities_answer_empty() {
+    let s = Fake::new();
+    for line in [
+        r#"{"jsonrpc":"2.0","id":5,"result":{"roots":[]}}"#,
+        r#"{"jsonrpc":"2.0","id":"x","error":{"code":-1,"message":"no"}}"#,
+    ] {
+        assert_eq!(handle_line(&s, line), None, "{line}");
+    }
+    assert_eq!(reply(&s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#)["result"], json!({"resources": []}));
+    assert_eq!(reply(&s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/templates/list"}"#)["result"], json!({"resourceTemplates": []}));
+    assert_eq!(reply(&s, r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#)["result"], json!({"prompts": []}));
+    // an id with neither a method nor a result/error is still an invalid request
+    assert_eq!(err_code(&reply(&s, r#"{"jsonrpc":"2.0","id":9}"#)), code::INVALID_REQUEST);
+}
+
+#[test]
+fn route_value_is_route_without_the_parse() {
+    let s = Fake::new();
+    let line = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"s":"q"}}}"#;
+    assert_eq!(route_value(&s, &serde_json::from_str(line).unwrap()), route(&s, line));
+    assert_eq!(route_value(&s, &json!([1])), route(&s, "[1]"));
 }

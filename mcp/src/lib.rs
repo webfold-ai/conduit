@@ -17,7 +17,9 @@
 //! - a message with no `id` is a notification and **never** gets a reply, whatever its method;
 //! - invalid JSON is answered with `-32700` and a `null` id; a message that is not a request object, has no string
 //!   `method`, or has `jsonrpc` other than `"2.0"` is answered with `-32600`;
-//! - an unknown method is `-32601`; a `tools/call` with no string `name` or non-object `arguments` is `-32602`;
+//! - a client's *response* (an `id` with a `result` or `error` and no method) is ignored, since this core sends no requests;
+//! - `resources/list`, `resources/templates/list` and `prompts/list` (capabilities it does not advertise) answer empty;
+//! - any other unknown method is `-32601`; a `tools/call` with no string `name` or non-object `arguments` is `-32602`;
 //! - an unknown tool is `-32602` (a protocol error); a tool that ran and failed returns a normal result with
 //!   `isError: true`, so the model can see and react to the failure;
 //! - `initialize` answers with the client's `protocolVersion` when this crate supports it, and its own latest otherwise.
@@ -217,10 +219,16 @@ fn ok_reply(id: Value, result: Value) -> Value {
 /// Decide what one incoming line means. Pure: no I/O, no tool runs.
 #[must_use]
 pub fn route<D: Describe + ?Sized>(server: &D, line: &str) -> Routed {
-    let parsed: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(e) => return Routed::Reply(error_reply(Value::Null, code::PARSE_ERROR, format!("parse error: {e}"))),
-    };
+    match serde_json::from_str::<Value>(line) {
+        Ok(v) => route_value(server, &v),
+        Err(e) => Routed::Reply(error_reply(Value::Null, code::PARSE_ERROR, format!("parse error: {e}"))),
+    }
+}
+
+/// [`route`] for a message that is already parsed: for a transport that frames and parses its own input (HTTP bodies,
+/// an embedding test) and still wants the same dispatch.
+#[must_use]
+pub fn route_value<D: Describe + ?Sized>(server: &D, parsed: &Value) -> Routed {
     let Some(obj) = parsed.as_object() else {
         return Routed::Reply(error_reply(
             Value::Null,
@@ -232,6 +240,11 @@ pub fn route<D: Describe + ?Sized>(server: &D, line: &str) -> Routed {
     // A message with no id is a notification: it never gets a reply, valid or not.
     let reply_id = id.clone().unwrap_or(Value::Null);
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
+        // A client's answer to a request the server sent (an id with a `result` or `error`, and no method). This core
+        // never sends requests, so there is nothing to match it to, and it is not an invalid request.
+        if obj.contains_key("result") || obj.contains_key("error") {
+            return Routed::Silent;
+        }
         return if id.is_some() {
             Routed::Reply(error_reply(reply_id, code::INVALID_REQUEST, "invalid request: no string `method`"))
         } else {
@@ -289,6 +302,11 @@ pub fn route<D: Describe + ?Sized>(server: &D, line: &str) -> Routed {
             };
             Routed::Call { id: reply_id, name: name.to_string(), arguments }
         }
+        // Optional capabilities this core does not advertise. Answered empty rather than as an error so a permissive
+        // client that asks anyway does not log noise.
+        "resources/list" => Routed::Reply(ok_reply(reply_id, json!({"resources": []}))),
+        "resources/templates/list" => Routed::Reply(ok_reply(reply_id, json!({"resourceTemplates": []}))),
+        "prompts/list" => Routed::Reply(ok_reply(reply_id, json!({"prompts": []}))),
         other => Routed::Reply(error_reply(reply_id, code::METHOD_NOT_FOUND, format!("method not found: {other}"))),
     }
 }
