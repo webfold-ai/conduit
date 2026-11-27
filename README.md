@@ -196,4 +196,6 @@ The skill adapter source now lives at `src/agent_skill/`; use
 The old checkout remains available as source history; remove it only after
 downstream imports are migrated.
 
-SPDX: `MIT` for the Conduit service; the folded adapter crate was `MIT OR Apache-2.0`.
+SPDX: `Apache-2.0` for Conduit, including the folded adapter crate (it was `MIT OR Apache-2.0`) and `taskq` (it was `MIT`). Code
+ported from other projects keeps its own notice: see [`NOTICE`](NOTICE) (`src/codemode.rs` is ported from `assimelha/cmcp`, MIT;
+`src/a2a.rs` is lifted from `Nasiko-Labs/nasiko`, Apache-2.0).
