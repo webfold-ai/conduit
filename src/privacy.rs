@@ -32,20 +32,24 @@ fn engine() -> &'static Redactor {
     ENGINE.get_or_init(Redactor::with_default_classifier)
 }
 
-/// Labels for the spans found in `text`. Empty when nothing matched or when the
-/// redactor refused the input (fail-closed on secret kinds without a seed).
-fn labels(text: &str) -> Vec<String> {
-    engine()
-        .redact(text.as_bytes())
-        .map(|spans| spans.iter().map(|s| s.kind.label()).collect())
-        .unwrap_or_default()
+/// Is anything sensitive in `text`, or was it impossible to tell? FAIL CLOSED: the PII engine
+/// is seedless here, so it returns an error for every secret kind it recognises (an AWS key id,
+/// a bearer token, a private key) rather than a span. An error is therefore the strongest
+/// signal it gives, and is read as sensitive; reading it as "nothing found" let a refused secret
+/// egress. The secret layer (`conduit-redact`) runs first and does not depend on the seed.
+fn is_sensitive(text: &str) -> bool {
+    if conduit_redact::redact(text).counts.total() > 0 {
+        return true;
+    }
+    match engine().redact(text.as_bytes()) {
+        Ok(spans) => !spans.is_empty(),
+        Err(_) => true,
+    }
 }
 
 /// Redact-on-write for text that is about to be stored: every detected span is replaced by its kind
-/// label, and a refusal by the redactor stores a fixed placeholder rather than the text. Unlike
-/// [`labels`], which reads a refusal as "nothing found" (right for screening a request that is
-/// going to be refused anyway), a refusal here means the text could not be scanned, and unscanned
-/// text is not written.
+/// label, and a refusal by the redactor stores a fixed placeholder rather than the text: text that
+/// could not be scanned is neither stored nor sent.
 pub fn redact_text(text: &str) -> String {
     // Secrets first (`conduit-redact`, lifted from atlas-redact: entropy, ~310 provider rules, prefixes,
     // credentialed URIs, DSNs, KEY=value), then PII (`ptyktos-redact`). The PII engine does not detect a
@@ -60,12 +64,12 @@ pub fn redact_text(text: &str) -> String {
 /// Returns true if any key or scalar value contains a detected span.
 pub fn contains_sensitive(value: &Value) -> bool {
     match value {
-        Value::String(s) => !labels(s).is_empty(),
-        Value::Number(n) => !labels(&n.to_string()).is_empty(),
+        Value::String(s) => is_sensitive(s),
+        Value::Number(n) => is_sensitive(&n.to_string()),
         Value::Array(items) => items.iter().any(contains_sensitive),
         Value::Object(fields) => fields
             .iter()
-            .any(|(key, value)| !labels(key).is_empty() || contains_sensitive(value)),
+            .any(|(key, value)| is_sensitive(key) || contains_sensitive(value)),
         Value::Null | Value::Bool(_) => false,
     }
 }
@@ -75,13 +79,11 @@ pub fn contains_sensitive(value: &Value) -> bool {
 pub fn redact_values(value: &mut Value) {
     match value {
         Value::String(s) => {
-            let spans = engine().redact(s.as_bytes()).unwrap_or_default();
-            *s = render(s, &spans);
+            *s = redact_text(s);
         }
         Value::Number(n) => {
             let source = n.to_string();
-            let spans = engine().redact(source.as_bytes()).unwrap_or_default();
-            let redacted = render(&source, &spans);
+            let redacted = redact_text(&source);
             if redacted != source {
                 *value = Value::String(redacted);
             }
@@ -91,8 +93,7 @@ pub fn redact_values(value: &mut Value) {
             let original = std::mem::take(fields);
             for (key, mut child) in original {
                 redact_values(&mut child);
-                let spans = engine().redact(key.as_bytes()).unwrap_or_default();
-                fields.insert(render(&key, &spans), child);
+                fields.insert(redact_text(&key), child);
             }
         }
         Value::Null | Value::Bool(_) => {}
@@ -103,7 +104,7 @@ pub fn has_sensitive_key(value: &Value) -> bool {
     match value {
         Value::Object(fields) => fields
             .iter()
-            .any(|(key, value)| !labels(key).is_empty() || has_sensitive_key(value)),
+            .any(|(key, value)| is_sensitive(key) || has_sensitive_key(value)),
         Value::Array(items) => items.iter().any(has_sensitive_key),
         _ => false,
     }
