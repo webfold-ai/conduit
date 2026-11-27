@@ -740,7 +740,7 @@ dependencies = [
  "chrono",
  "ed25519-compact",
  "futures-util",
- "iotadb-log 0.1.0 (git+https://github.com/webfold-ai/iotadb?rev=8673b6218749b71f162ac951b2968bdcdec07776)",
+ "iotadb-log",
  "kleis",
  "operately-sdk",
  "oxc",
@@ -1973,11 +1973,6 @@ dependencies = [
 name = "iotadb-log"
 version = "0.1.0"
 source = "git+https://github.com/webfold-ai/iotadb?rev=8673b6218749b71f162ac951b2968bdcdec07776#8673b6218749b71f162ac951b2968bdcdec07776"
-
-[[package]]
-name = "iotadb-log"
-version = "0.1.0"
-source = "git+https://github.com/webfold-ai/iotadb?rev=d3b8214895e55d2e802be27a9a1aabf293271fb7#d3b8214895e55d2e802be27a9a1aabf293271fb7"
 
 [[package]]
 name = "ipnet"
@@ -5248,7 +5243,7 @@ version = "0.1.0"
 name = "taskq"
 version = "0.1.0"
 dependencies = [
- "iotadb-log 0.1.0 (git+https://github.com/webfold-ai/iotadb?rev=d3b8214895e55d2e802be27a9a1aabf293271fb7)",
+ "iotadb-log",
  "taskq-core",
 ]
 
