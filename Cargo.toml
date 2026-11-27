@@ -48,13 +48,13 @@ kleis = { git = "https://github.com/webfold-ai/iotadb", rev = "8c7e3f34fe7076f5a
 # bytes live in the kleis::kvlog blob store). Ptyktos/caretaker@e99755f; the
 # crate depends on crates.io only (its workspace-level gitlab hashtrinity entry
 # is not used by this member, so it is never fetched).
-caretaker-evidence = { git = "https://github.com/Ptyktos/caretaker", rev = "04b9da5abbedf50635c9ba5d2822fb62f9367a92" }
+caretaker-evidence = { git = "https://github.com/webfold-ai/caretaker", rev = "04b9da5abbedf50635c9ba5d2822fb62f9367a92" }
 
 # ptyktos-redact — PII span detection/redaction behind `conduit::privacy`, which
 # `tool_registry` uses to screen caller arguments before they egress to a
 # provider. Lives in the Ptyktos/aim workspace; rev is aim's tip (1ab27ad) at
 # the time of pinning, and the crate has no path or gitlab deps of its own.
-ptyktos-redact = { git = "https://github.com/Ptyktos/aim", rev = "1ab27ad9bfe8b25d95beec8a11da32813e6a709f" }
+ptyktos-redact = { git = "https://github.com/webfold-ai/aim", rev = "1ab27ad9bfe8b25d95beec8a11da32813e6a709f" }
 
 # ed25519-compact — used by catalog_server.rs to construct the ED25519
 # signer from a user-provided 32-byte seed (CONDUIT_EVIDENCE_KEY_HEX).
