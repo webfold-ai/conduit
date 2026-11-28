@@ -13,6 +13,7 @@ pub mod codemode;
 pub mod federation;
 pub mod gateway;
 pub mod gated_queue;
+pub mod harness;
 pub mod hcom;
 pub mod hooks;
 pub mod mcp_config;
