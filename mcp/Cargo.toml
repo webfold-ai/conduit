@@ -7,12 +7,20 @@ members = []
 name        = "conduit-mcp"
 version     = "0.1.0"
 edition     = "2021"
-description = "The one MCP server protocol core: JSON-RPC 2.0 framing, lifecycle, tools/list and tools/call dispatch, with no I/O and no async runtime."
+description = "The one MCP protocol core: the server dispatch (no I/O, no async runtime) and, behind the `client` feature, a blocking stdio and Streamable HTTP client."
 license     = "Apache-2.0"
 
 [lib]
 name = "conduit_mcp"
 path = "src/lib.rs"
 
+[features]
+default = []
+# The blocking MCP client (stdio and Streamable HTTP transports). Off by default so a server-only consumer pulls in
+# neither `ureq` nor `serde` derive.
+client = ["dep:serde", "dep:ureq"]
+
 [dependencies]
 serde_json = "1"
+serde = { version = "1", features = ["derive"], optional = true }
+ureq = { version = "2.12", features = ["json"], optional = true }

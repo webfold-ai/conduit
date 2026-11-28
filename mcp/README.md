@@ -15,5 +15,14 @@ use conduit_mcp::{handle_line, serve_stdio, CallError, Describe, Handler, Server
 Why one copy: the hand-rolled copies disagreed (every failure `-32000`, malformed JSON dropped without a reply, no
 protocol-version negotiation). The rules and the tests that pin them are in `src/lib.rs` and `src/tests.rs`.
 
-This is the server half. The client half (stdio and Streamable HTTP transports) is the next extraction; see
-`../docs/REMOTE-MCP.md`.
+## The client (feature `client`)
+
+A blocking, runtime-free MCP client with the two transports MCP defines for tool servers: a spawned process speaking
+newline-delimited JSON (`StdioSession`) and a remote endpoint speaking Streamable HTTP (`HttpSession`, which tracks
+`Mcp-Session-Id` and sends `MCP-Protocol-Version`). Both implement `McpTransport` (`initialize`, `list_tools`, `call_tool`).
+Every failure is a typed `Err`; lines and bodies are bounded; a deadline is the configured `timeout_ms`. It was written and
+tested in `telos-agent`; it lives here so there is one implementation. An async caller wraps a call in `spawn_blocking`.
+
+```toml
+conduit-mcp = { git = "https://github.com/webfold-ai/conduit", package = "conduit-mcp", features = ["client"] }
+```
