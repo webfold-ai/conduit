@@ -10,6 +10,8 @@ name = "conduit"
 path = "src/lib.rs"
 
 [dependencies]
+# The one MCP client (stdio + Streamable HTTP transports), used here for remote upstreams.
+conduit-mcp = { path = "mcp", features = ["client"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "net", "time", "signal"] }
 axum = { version = "0.8", features = ["json"] }
 serde = { version = "1", features = ["derive"] }

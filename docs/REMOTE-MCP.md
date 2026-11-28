@@ -1,6 +1,6 @@
 # Remote (HTTP) MCP upstreams: status and the design to build
 
-**Update 2026-11-27: the transport now exists in `conduit-mcp` (feature `client`, `HttpSession`), with a raw-socket test server; conduit's own `federation::spawn_upstreams` is wired to it in a separate change. The text below is the original design and the state it was written against.**
+**Update 2026-11-27: the transport now exists in `conduit-mcp` (feature `client`, `HttpSession`), with a raw-socket test server; conduit's own `federation::spawn_upstreams` uses it for `McpConfig::Remote` (a `McpClient` enum over the local stdio client and a `RemoteClient`, `src/remote_client.rs`; tests in `tests/federation_remote.rs`). The text below is the original design and the state it was written against.**
 
 **Status, checked 2026-11-22 at db542e6: not implemented on main.** `federation::spawn_upstreams` records every
 `McpConfig::Remote` entry as skipped with "remote (HTTP/SSE) MCP transport not implemented yet" (`src/federation.rs`,

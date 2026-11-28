@@ -19,6 +19,7 @@ pub mod mcp_config;
 pub mod meter;
 pub mod outbox_driver;
 pub mod privacy;
+pub mod remote_client;
 mod record_log;
 pub mod scope;
 pub mod servelet_gateway;
