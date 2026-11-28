@@ -77,15 +77,17 @@ fn parse(log: &str) -> BTreeMap<String, Vec<Checkpoint>> {
             ins += a.parse::<u64>().unwrap_or(0);
             del += d.parse::<u64>().unwrap_or(0);
         }
-        map.entry(session.to_string()).or_default().push(Checkpoint {
-            commit: f[0].to_string(),
-            committed_at: f[1].to_string(),
-            subject: crate::privacy::redact_text(f[2]),
-            agent: f[4].trim().to_string(),
-            files,
-            insertions: ins,
-            deletions: del,
-        });
+        map.entry(session.to_string())
+            .or_default()
+            .push(Checkpoint {
+                commit: f[0].to_string(),
+                committed_at: f[1].to_string(),
+                subject: crate::privacy::redact_text(f[2]),
+                agent: f[4].trim().to_string(),
+                files,
+                insertions: ins,
+                deletions: del,
+            });
     }
     for v in map.values_mut() {
         // `git log` is newest first; a checkpoint list reads oldest first. Not sorted by timestamp:

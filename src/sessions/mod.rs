@@ -13,10 +13,14 @@
 
 pub mod canonical;
 pub mod checkpoint;
+pub mod events;
 pub mod fold;
+pub mod http;
 pub mod mcp;
+pub mod pricing;
 pub mod query;
 pub mod store;
+pub mod worktree;
 
 use std::io;
 use std::path::Path;
@@ -42,7 +46,12 @@ pub struct IngestReport {
 
 /// Ingest one canonical stream. With `repo`, commits carrying a matching `Session-Id` trailer
 /// become the session's checkpoints; without it, checkpoints are left exactly as they were.
-pub fn ingest(store: &mut SessionStore, canonical_jsonl: &str, repo: Option<&Path>) -> io::Result<IngestReport> {
+pub fn ingest(
+    store: &mut SessionStore,
+    canonical_jsonl: &str,
+    repo: Option<&Path>,
+    attrs: &fold::Attrs,
+) -> io::Result<IngestReport> {
     let read = canonical::read(canonical_jsonl);
     let sessions = fold::fold_all(&read.records);
     let linked = match repo {
@@ -56,7 +65,8 @@ pub fn ingest(store: &mut SessionStore, canonical_jsonl: &str, repo: Option<&Pat
         sessions: sessions.len(),
         ..IngestReport::default()
     };
-    for s in sessions {
+    for mut s in sessions {
+        s.attrs = attrs.clone();
         if let Some(map) = &linked {
             let cps = map.get(&s.session).cloned().unwrap_or_default();
             rep.checkpoints_linked += cps.len();
