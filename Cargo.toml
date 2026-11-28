@@ -85,6 +85,12 @@ a2a-protocol-types = "0.14"
 # src/task_bus_outbox/tests.rs.
 taskbus-outbox = { path = "./taskbus-outbox" }
 
+# conduit-mcp - the one MCP server protocol core (own workspace, serde_json only). The sessions server
+# supplies tools and nothing else.
+conduit-mcp = { path = "./mcp" }
+# conduit-redact - secret redaction, lifted from atlas-redact (Apache-2.0; see redact/LIFTED-FROM.md).
+conduit-redact = { path = "./redact" }
+
 # taskq — the leased task queue (taskq-core fold + adapter over iotadb-log)
 # that `conduit::hcom` stores tasks in. Like taskbus-outbox it keeps its own
 # [workspace] (taskq/Cargo.toml: members taskq-core, taskq), so `cargo test`

@@ -1,0 +1,12 @@
+{"schema":"telos.session.v1","seq":0,"source":"claude-code","role":"user","kind":"text","text":"add a flag","ts":"2026-11-26T23:59:50Z","id":"u1","session":"cc-1","cwd":"/work/app","branch":"feat/flag"}
+{"schema":"telos.session.v1","seq":1,"source":"claude-code","role":"assistant","kind":"text","text":"ok","ts":"2026-11-26T23:59:55Z","id":"a1","parent":"u1","session":"cc-1","cwd":"/work/app","model":"model-a","branch":"feat/flag"}
+{"schema":"telos.session.v1","seq":2,"source":"claude-code","role":"system","kind":"meta","text":"usage","ts":"2026-11-26T23:59:55Z","id":"msg_1","session":"cc-1","model":"model-a","branch":"feat/flag","usage":{"input":10,"output":40,"cache_read":100,"cache_write":5,"reasoning":7}}
+{"schema":"telos.session.v1","seq":3,"source":"claude-code","role":"assistant","kind":"tool_call","tool_name":"Edit","call_id":"t1","args":"{\"file_path\":\"/work/app/src/flag.rs\",\"old_string\":\"a\",\"new_string\":\"b\"}","ts":"2026-11-27T00:00:05Z","id":"a2","session":"cc-1","cwd":"/work/app","model":"model-a","branch":"feat/flag"}
+{"schema":"telos.session.v1","seq":4,"source":"claude-code","role":"tool","kind":"tool_result","text":"ok","call_id":"t1","ts":"2026-11-27T00:00:06Z","id":"u2","session":"cc-1","cwd":"/work/app","branch":"feat/flag"}
+{"schema":"telos.session.v1","seq":5,"source":"claude-code","role":"system","kind":"meta","text":"usage","ts":"2026-11-27T00:00:07Z","id":"msg_2","session":"cc-1","model":"model-b","branch":"feat/flag","usage":{"input":4,"output":6,"cache_read":0,"cache_write":0,"reasoning":0}}
+{"schema":"telos.session.v1","seq":0,"source":"pi","role":"system","kind":"meta","text":"session start","ts":"2026-11-27T01:00:00.000Z","session":"pi-1","cwd":"/work/other"}
+{"schema":"telos.session.v1","seq":1,"source":"pi","role":"user","kind":"text","text":"rename it","ts":"2026-11-27T01:00:01.000Z","id":"e1","session":"pi-1","cwd":"/work/other"}
+{"schema":"telos.session.v1","seq":2,"source":"pi","role":"assistant","kind":"tool_call","tool_name":"write","call_id":"c1","args":"{\"path\":\"/work/other/a.txt\",\"content\":\"x\"}","ts":"2026-11-27T01:00:02.000Z","id":"e2","session":"pi-1","cwd":"/work/other","model":"model-c"}
+{"schema":"telos.session.v1","seq":3,"source":"pi","role":"system","kind":"meta","text":"usage","ts":"2026-11-27T01:00:02.000Z","id":"e2","session":"pi-1","model":"model-c","usage":{"input":3,"output":4,"cache_read":5,"cache_write":6,"reasoning":2}}
+not json at all
+{"schema":"some.other.v9","seq":0,"session":"zzz","source":"pi"}
