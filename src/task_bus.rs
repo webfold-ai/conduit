@@ -78,6 +78,11 @@ impl TaskBusError {
 /// is no shared plumbing here beyond the trait shape itself.
 #[allow(async_fn_in_trait)]
 pub trait TaskProvider {
+    /// Normal daemon lifecycle. Providers without completion support have no bound work.
+    async fn reconcile_bound(&self) -> Result<(), TaskBusError> {
+        Ok(())
+    }
+
     /// `due_date` is required (the live server rejects a create call missing
     /// it with a 400 `"Missing required fields: due_date"`, confirmed
     /// against a real call) — a plain `YYYY-MM-DD` string; the provider
@@ -114,7 +119,42 @@ pub struct OperatelyProvider {
     client: operately_sdk::OperatelyClient,
 }
 
+#[path = "task_bus/completion.rs"]
+pub mod completion;
+
 impl OperatelyProvider {
+    /// Current task, including its configured status set. Completion must read before and after writes.
+    pub async fn read_task(&self, task_id: &str) -> Result<serde_json::Value, TaskBusError> {
+        let output = self
+            .client
+            .tasks_get(&operately_sdk::TasksGetInput {
+                id: Some(task_id.into()),
+                include_available_statuses: Some(true),
+                ..Default::default()
+            })
+            .await?;
+        serde_json::to_value(output.task.ok_or(TaskBusError::EmptyResponse)?)
+            .map_err(|_| TaskBusError::EmptyResponse)
+    }
+
+    /// Full task comment history; lookup-before-write recovers an unacknowledged remote note.
+    pub async fn task_comments(&self, task_id: &str) -> Result<String, TaskBusError> {
+        let task = self.read_task(task_id).await?;
+        let entity_type = if task["type"] == "space" {
+            operately_sdk::CommentListEntityType::SpaceTask
+        } else {
+            operately_sdk::CommentListEntityType::ProjectTask
+        };
+        let output = self
+            .client
+            .comments_list(&operately_sdk::CommentsListInput {
+                entity_id: Some(task_id.into()),
+                entity_type: Some(entity_type),
+            })
+            .await?;
+        serde_json::to_string(&output).map_err(|_| TaskBusError::EmptyResponse)
+    }
+
     #[must_use]
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
         Self {
@@ -144,8 +184,8 @@ fn contextual_date_day(date: &str) -> Result<serde_json::Value, TaskBusError> {
     }))
 }
 
-/// Wraps plain text in the minimal TipTap document shape Operately's `json`
-/// rich-content fields expect. Confirmed two ways: a real task's own
+/// Wraps plain text in the minimal TipTap document, encoded as a string for
+/// Operately's `json` scalar (`Types.Json.decode/1`). Document shape confirmed two ways: a real task's own
 /// `description` value looks exactly like this
 /// (`{"content":[{"content":[{"text":"...","type":"text"}],"type":
 /// "paragraph"}],"type":"doc"}`), and `Operately.RichContent`'s own
@@ -154,13 +194,16 @@ fn contextual_date_day(date: &str) -> Result<serde_json::Value, TaskBusError> {
 /// "messages, comments, etc" generically — one content type, not a
 /// per-endpoint format.
 fn rich_text_paragraph(text: &str) -> serde_json::Value {
-    serde_json::json!({
+    let doc = serde_json::json!({
         "type": "doc",
         "content": [{
             "type": "paragraph",
             "content": [{ "type": "text", "text": text }],
         }],
-    })
+    });
+    // The API's :json scalar is a JSON-encoded string (Types.Json.decode/1),
+    // not an object. Sending an object can surface as HTTP 500 on the deployed server.
+    serde_json::Value::String(doc.to_string())
 }
 
 fn task_ref_from(task: operately_sdk::Task) -> Result<TaskRef, TaskBusError> {
@@ -171,7 +214,30 @@ fn task_ref_from(task: operately_sdk::Task) -> Result<TaskRef, TaskBusError> {
     })
 }
 
+fn completion_error(error: Box<dyn std::error::Error + Send + Sync>) -> TaskBusError {
+    match error.downcast::<TaskBusError>() {
+        Ok(provider) => *provider, // Preserve 401 so the existing driver stops instead of retrying auth.
+        Err(_) => TaskBusError::Transport("completion pass failed".into()),
+    }
+}
+
 impl TaskProvider for OperatelyProvider {
+    async fn reconcile_bound(&self) -> Result<(), TaskBusError> {
+        let Some(paths) = std::env::var_os("CONDUIT_COMPLETION_LOGS") else {
+            return Ok(());
+        };
+        // Explicit service allowlist, never scan other agents' stores or arbitrary tasks.
+        for path in std::env::split_paths(&paths) {
+            let mut session = completion::Session::open(&path)
+                .map_err(|_| TaskBusError::Transport("completion log unavailable".into()))?;
+            session
+                .reconcile(self, &completion::Github)
+                .await
+                .map_err(completion_error)?;
+        }
+        Ok(())
+    }
+
     async fn create(
         &self,
         project_id: &str,
@@ -227,6 +293,7 @@ impl TaskProvider for OperatelyProvider {
             .task
             .ok_or(TaskBusError::EmptyResponse)?;
 
+        let task_type = current.r#type;
         let matched = current
             .available_statuses
             .unwrap_or_default()
@@ -246,7 +313,7 @@ impl TaskProvider for OperatelyProvider {
             .tasks_update_status(&operately_sdk::TasksUpdateStatusInput {
                 task_id: Some(task_id.to_string()),
                 status: Some(Box::new(matched)),
-                r#type: Some(operately_sdk::TaskType::Project),
+                r#type: task_type,
             })
             .await?;
         task_ref_from(*output.task.ok_or(TaskBusError::EmptyResponse)?)
@@ -263,10 +330,16 @@ impl TaskProvider for OperatelyProvider {
     }
 
     async fn add_comment(&self, task_id: &str, text: &str) -> Result<(), TaskBusError> {
+        let task = self.read_task(task_id).await?;
+        let entity_type = if task["type"] == "space" {
+            operately_sdk::CommentParentType::SpaceTask
+        } else {
+            operately_sdk::CommentParentType::ProjectTask
+        };
         self.client
             .comments_create(&operately_sdk::CommentsCreateInput {
                 entity_id: Some(task_id.to_string()),
-                entity_type: Some(operately_sdk::CommentParentType::ProjectTask),
+                entity_type: Some(entity_type),
                 content: Some(rich_text_paragraph(text)),
             })
             .await?;
@@ -277,6 +350,19 @@ impl TaskProvider for OperatelyProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_preserves_provider_auth_rejection() {
+        let error = TaskBusError::Operately(operately_sdk::Error::Api {
+            status: 401,
+            body: "synthetic".into(),
+        });
+        assert!(completion_error(Box::new(error)).is_auth_rejection());
+        assert_eq!(
+            completion_error(Box::new(std::io::Error::other("evidence unavailable"))).kind_label(),
+            "transport"
+        );
+    }
 
     #[test]
     fn contextual_date_day_includes_all_three_required_keys() {

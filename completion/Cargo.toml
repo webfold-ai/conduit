@@ -1,0 +1,23 @@
+[package]
+name = "conduit-completion"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", features = ["clock"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time"] }
+operately-sdk = { git = "https://github.com/TWN-Systems/operately-rs", rev = "67becec9e13439863af4ab00f66fc7018b6e6835" }
+iotadb-log = { git = "https://github.com/webfold-ai/iotadb", rev = "8673b6218749b71f162ac951b2968bdcdec07776", package = "iotadb-log" }
+ring = "0.17"
+
+[dev-dependencies]
+tempfile = "3"
+axum = "0.8"
+futures-util = "0.3"
+taskbus-outbox = { path = "../taskbus-outbox" }
