@@ -22,6 +22,44 @@ fn run_binding() -> Binding {
 fn result(n: f64) -> Value {
     json!({"task_id":"run-task","run_id":"X-mix-1","revision":"measured-revision","state":"finished","measurements":{"heldout_loss":n}})
 }
+#[tokio::test]
+async fn existing_provider_reads_and_comments_on_a_space_task() {
+    use axum::{
+        extract::Query,
+        routing::{get, post},
+        Json, Router,
+    };
+    use std::{
+        collections::HashMap,
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc,
+        },
+    };
+    let calls = Arc::new(AtomicU64::new(0));
+    let read = calls.clone();
+    let write = calls.clone();
+    let app=Router::new()
+        .route("/api/external/v1/tasks/get",get(||async {Json(json!({"task":{"id":"space-task","name":"run","type":"space","status":{"label":"In progress"}}}))}))
+        .route("/api/external/v1/comments/list",get(move |Query(q):Query<HashMap<String,String>>|{let c=read.clone();async move {assert_eq!(q["entity_type"],"space_task");c.fetch_add(1,Ordering::SeqCst);Json(json!({"comments":[]}))}}))
+        .route("/api/external/v1/comments/create",post(move |Json(v):Json<Value>|{let c=write.clone();async move {assert_eq!(v["entity_type"],"space_task");let content:Value=serde_json::from_str(v["content"].as_str().expect("json scalar is an encoded string")).unwrap();assert_eq!(content["type"],"doc");c.fetch_add(1,Ordering::SeqCst);Json(json!({"comment":{"id":"comment-1"}}))}}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = OperatelyProvider::new(format!("http://{addr}"), "synthetic-test-only");
+    assert_eq!(
+        provider.read_task("space-task").await.unwrap()["id"],
+        "space-task"
+    );
+    provider.task_comments("space-task").await.unwrap();
+    provider
+        .add_comment("space-task", "measured result")
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    server.abort();
+}
+
 #[test]
 fn run_only_is_first_class_without_pr_or_paths() {
     run_binding().validate().unwrap();

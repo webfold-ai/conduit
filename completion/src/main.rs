@@ -20,14 +20,22 @@ use task_bus::completion::{provider_from_env, Binding, Github, Session};
 async fn main() {
     if let Err(e) = run().await {
         // Provider errors may contain response bodies; never print credentials or remote bodies.
-        eprintln!(
-            "conduit-completion: operation failed ({})",
-            if e.is::<std::io::Error>() {
-                "io/config"
-            } else {
-                "provider/evidence"
-            }
-        );
+        if let Some(provider) = e.downcast_ref::<task_bus::TaskBusError>() {
+            eprintln!(
+                "conduit-completion: provider failure kind={} http={:?}",
+                provider.kind_label(),
+                provider.http_status()
+            );
+        } else {
+            eprintln!(
+                "conduit-completion: operation failed ({})",
+                if e.is::<std::io::Error>() {
+                    "io/config"
+                } else {
+                    "provider/evidence"
+                }
+            );
+        }
         std::process::exit(1);
     }
 }

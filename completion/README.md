@@ -18,6 +18,8 @@ cargo test --manifest-path completion/Cargo.toml --locked
 cargo build --manifest-path completion/Cargo.toml --locked
 ```
 
+Final verification: **50 targeted tests passed** (including production driver/outbox suites) and strict all-target clippy passed in the house Crane/Nix shell under the admitted single build slot. A real authorized-task phase exercise through telos PR #52 returned `open_follow_up`; backfill returned `duplicate` with identical live task readback. Independent comment readback found two distinct decisions (main advanced between exercises), each with exactly one note. The initial live 500s exposed and fixed the legacy provider's space-task comment parent and JSON-scalar wire encoding. Production installation is still outstanding; see the companion telos PR's `docs/HARNESS-COMPLETION-EVIDENCE.md` for measured source SHA, binary hashes, test counts and limitations.
+
 The leaf has its own lock, like `taskbus-outbox`; it avoids compiling unrelated conduit/model runtimes. It reuses sources by path, including the real driver/outbox regression suites under tests.
 
 ## Bind once, observe many times
