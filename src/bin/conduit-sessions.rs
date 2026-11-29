@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! conduit-sessions ingest FILE [--repo DIR] [--store LOG] [--org O] [--fleet F] [--device D] [--key-id K] [--project P]
+//! conduit-sessions export [--since DAY] [--with-content] [--usage-out F] [--sessions-out F]   files for `webfold push`
 //! conduit-sessions serve [--store LOG] [--allow-worktree-write]    MCP over stdio
 //! conduit-sessions serve-http [--store LOG] [--bind ADDR]          HTTP; token in CONDUIT_SESSIONS_TOKEN
 //! ```
@@ -68,6 +69,28 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
             println!("{}", serde_json::to_string(&rep).map_err(|e| e.to_string())?);
             Ok(())
         }
+        Some("export") => {
+            // Writes the files `webfold push usage|sessions --from FILE` takes. Sends nothing; no credential is involved.
+            let since = flag(&mut args, "--since")?;
+            let with_content = switch(&mut args, "--with-content");
+            let usage_out = flag(&mut args, "--usage-out")?;
+            let sessions_out = flag(&mut args, "--sessions-out")?;
+            if usage_out.is_none() && sessions_out.is_none() {
+                return Err("export needs --usage-out FILE and/or --sessions-out FILE".into());
+            }
+            let s = SessionStore::open(&store).map_err(|e| format!("{}: {e}", store.display()))?;
+            if let Some(f) = usage_out {
+                let v = conduit::sessions::push_export::usage(s.state(), since.as_deref());
+                std::fs::write(&f, serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| format!("{f}: {e}"))?;
+                eprintln!("wrote {f} ({} usage rows); review it, then: webfold push usage --from {f}", v["entries"].as_array().map_or(0, Vec::len));
+            }
+            if let Some(f) = sessions_out {
+                let v = conduit::sessions::push_export::sessions(s.state(), since.as_deref(), with_content);
+                std::fs::write(&f, serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| format!("{f}: {e}"))?;
+                eprintln!("wrote {f} ({} sessions{}); review it, then: webfold push sessions --from {f}", v["sessions"].as_array().map_or(0, Vec::len), if with_content { ", WITH content" } else { ", metadata only" });
+            }
+            Ok(())
+        }
         Some("serve") => {
             let mut server = SessionsServer::new(store);
             server.allow_worktree_write = allow_write;
@@ -86,7 +109,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
                 axum::serve(l, app).await.map_err(|e| e.to_string())
             })
         }
-        _ => Err("usage: conduit-sessions ingest FILE [--repo DIR] [tags] | serve [--allow-worktree-write] | serve-http [--bind ADDR]".into()),
+        _ => Err("usage: conduit-sessions ingest FILE [--repo DIR] [tags] | export [--since DAY] [--with-content] [--usage-out F] [--sessions-out F] | serve [--allow-worktree-write] | serve-http [--bind ADDR]".into()),
     }
 }
 

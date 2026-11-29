@@ -18,6 +18,7 @@ pub mod fold;
 pub mod http;
 pub mod mcp;
 pub mod pricing;
+pub mod push_export;
 pub mod query;
 pub mod store;
 pub mod worktree;
