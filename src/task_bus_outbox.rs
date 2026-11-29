@@ -597,4 +597,5 @@ fn decode(buf: &[u8]) -> Option<Record> {
 }
 
 #[cfg(test)]
+#[path = "task_bus_outbox/tests.rs"]
 mod tests;

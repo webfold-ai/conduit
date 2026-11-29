@@ -61,6 +61,10 @@ use crate::task_bus::{OperatelyProvider, TaskProvider};
 use crate::task_bus_outbox::{OutboxAdapter, OutboxConfig, OutboxError, PassReport};
 
 #[cfg(test)]
+#[path = "outbox_driver/completion_tests.rs"]
+mod completion_tests;
+#[cfg(test)]
+#[path = "outbox_driver/tests.rs"]
 mod tests;
 
 // ─── configuration ──────────────────────────────────────────────────────────
@@ -605,7 +609,15 @@ impl<P: TaskProvider> Driver<P> {
             // is set does the pass get `shutdown_grace` to finish.
             let mut rx = self.stop.clone();
             let outcome = {
-                let pass = self.adapter.run_once(&self.provider);
+                let pass = async {
+                    let report = self.adapter.run_once(&self.provider).await?;
+                    // Same task-keyed path as lifecycle/backfill; terminal payloads are only wakeups.
+                    self.provider
+                        .reconcile_bound()
+                        .await
+                        .map_err(OutboxError::Provider)?;
+                    Ok(report)
+                };
                 tokio::select! {
                     r = pass => Some(r),
                     () = async { stopped(&mut rx).await; tokio::time::sleep(t.shutdown_grace).await } => None,

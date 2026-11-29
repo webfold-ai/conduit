@@ -78,6 +78,11 @@ impl TaskBusError {
 /// is no shared plumbing here beyond the trait shape itself.
 #[allow(async_fn_in_trait)]
 pub trait TaskProvider {
+    /// Normal daemon lifecycle. Providers without completion support have no bound work.
+    async fn reconcile_bound(&self) -> Result<(), TaskBusError> {
+        Ok(())
+    }
+
     /// `due_date` is required (the live server rejects a create call missing
     /// it with a 400 `"Missing required fields: due_date"`, confirmed
     /// against a real call) — a plain `YYYY-MM-DD` string; the provider
@@ -114,7 +119,36 @@ pub struct OperatelyProvider {
     client: operately_sdk::OperatelyClient,
 }
 
+#[path = "task_bus/completion.rs"]
+pub mod completion;
+
 impl OperatelyProvider {
+    /// Current task, including its configured status set. Completion must read before and after writes.
+    pub async fn read_task(&self, task_id: &str) -> Result<serde_json::Value, TaskBusError> {
+        let output = self
+            .client
+            .tasks_get(&operately_sdk::TasksGetInput {
+                id: Some(task_id.into()),
+                include_available_statuses: Some(true),
+                ..Default::default()
+            })
+            .await?;
+        serde_json::to_value(output.task.ok_or(TaskBusError::EmptyResponse)?)
+            .map_err(|_| TaskBusError::EmptyResponse)
+    }
+
+    /// Full task comment history; lookup-before-write recovers an unacknowledged remote note.
+    pub async fn task_comments(&self, task_id: &str) -> Result<String, TaskBusError> {
+        let output = self
+            .client
+            .comments_list(&operately_sdk::CommentsListInput {
+                entity_id: Some(task_id.into()),
+                entity_type: Some(operately_sdk::CommentListEntityType::ProjectTask),
+            })
+            .await?;
+        serde_json::to_string(&output).map_err(|_| TaskBusError::EmptyResponse)
+    }
+
     #[must_use]
     pub fn new(base_url: impl Into<String>, token: impl Into<String>) -> Self {
         Self {
@@ -172,6 +206,22 @@ fn task_ref_from(task: operately_sdk::Task) -> Result<TaskRef, TaskBusError> {
 }
 
 impl TaskProvider for OperatelyProvider {
+    async fn reconcile_bound(&self) -> Result<(), TaskBusError> {
+        let Some(paths) = std::env::var_os("CONDUIT_COMPLETION_LOGS") else {
+            return Ok(());
+        };
+        // Explicit service allowlist, never scan other agents' stores or arbitrary tasks.
+        for path in std::env::split_paths(&paths) {
+            let mut session = completion::Session::open(&path)
+                .map_err(|_| TaskBusError::Transport("completion log unavailable".into()))?;
+            session
+                .reconcile(self, &completion::Github)
+                .await
+                .map_err(|_| TaskBusError::Transport("completion pass failed".into()))?;
+        }
+        Ok(())
+    }
+
     async fn create(
         &self,
         project_id: &str,
@@ -227,6 +277,7 @@ impl TaskProvider for OperatelyProvider {
             .task
             .ok_or(TaskBusError::EmptyResponse)?;
 
+        let task_type = current.r#type;
         let matched = current
             .available_statuses
             .unwrap_or_default()
@@ -246,7 +297,7 @@ impl TaskProvider for OperatelyProvider {
             .tasks_update_status(&operately_sdk::TasksUpdateStatusInput {
                 task_id: Some(task_id.to_string()),
                 status: Some(Box::new(matched)),
-                r#type: Some(operately_sdk::TaskType::Project),
+                r#type: task_type,
             })
             .await?;
         task_ref_from(*output.task.ok_or(TaskBusError::EmptyResponse)?)
