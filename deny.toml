@@ -58,10 +58,11 @@ allow = [
     "CC0-1.0",
     "OpenSSL",
     "Unlicense",
-    "FSL-1.1-ALv2", # Functional Source License — Webfold substrate (memoryfold,
-                    # modelfold, etc.) is FSL-1.1-Apache-2.0. After 2 years
-                    # each FSL release converts to Apache-2.0; safe to ship
-                    # Webfold substrate as binaries while still under FSL.
+    "FSL-1.1-ALv2", # Functional Source License: allowed for any crate that still declares it.
+                    # At the revisions pinned in Cargo.lock, the webfold-ai git dependencies
+                    # (aim, apeiron, caretaker, iotadb, relayfold, servelet, telos, transport,
+                    # webfold-coding-agent, wirefold) all declare Apache-2.0.
+                    # Remove this entry once `cargo deny check licenses` passes without it.
 ]
 confidence-threshold = 0.93
 
