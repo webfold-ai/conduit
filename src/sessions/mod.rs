@@ -3,7 +3,7 @@
 //! `docs/architecture/agent-source-control.md`; this is its first slice (§8, stage 0).
 //!
 //! ```text
-//! telos-session import --from claude-code|pi|opencode ... --out X.jsonl     (the one parser, in telos)
+//! telos-session import --from claude-code|pi|opencode|codex ... --out X.jsonl     (the one parser, in telos)
 //!        │ telos.session.v1 JSONL
 //!        ▼
 //! canonical::read ─▶ fold::fold_all ─▶ SessionRecord ─┐
