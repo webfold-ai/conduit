@@ -1,5 +1,7 @@
 # conduit
 
+![conduit](assets/social-card.png)
+
 A Rust library and service that gives AI agents one place to find and call tools: local MCP servers, HTTP APIs and command-line programs.
 
 ## Status
