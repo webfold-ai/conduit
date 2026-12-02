@@ -1,3 +1,6 @@
+#[path = "catalog_server/ard.rs"]
+mod ard;
+
 use axum::extract::{Path, Query, State};
 use axum::handler::Handler;
 use axum::http::{HeaderMap, StatusCode};
@@ -36,6 +39,8 @@ struct SkillDocument {
 
 #[derive(Clone)]
 struct AppState {
+    ard: Option<ard::Publisher>,
+    ard_sources: Arc<BTreeMap<String, ard::Source>>,
     registry: Arc<RwLock<ToolRegistry>>,
     skills: Arc<RwLock<BTreeMap<String, SkillDocument>>>,
     catalog_path: PathBuf,
@@ -408,6 +413,11 @@ struct MemberPolicy {
     tool_ids: Option<Vec<String>>,
 }
 
+fn member_sees_tool(policy: Option<&MemberPolicy>, id: &str) -> bool {
+    policy.is_none_or(|p| matches!(p.role.as_str(), "owner" | "admin")
+        || p.tool_ids.as_ref().is_none_or(|ids| ids.iter().any(|v| v == id)))
+}
+
 fn membership_key(tenant: &str, member: &str) -> String {
     format!("{tenant}\0{member}")
 }
@@ -561,14 +571,7 @@ async fn catalog(
                 .as_deref()
                 .is_none_or(|provider| tool.provider.eq_ignore_ascii_case(provider))
         })
-        .filter(|tool| {
-            policy.as_ref().is_none_or(|p| {
-                matches!(p.role.as_str(), "owner" | "admin")
-                    || p.tool_ids
-                        .as_ref()
-                        .is_none_or(|ids| ids.iter().any(|id| id == &tool.id))
-            })
-        })
+        .filter(|tool| member_sees_tool(policy.as_ref(), &tool.id))
         .collect();
     Ok(Json(json!({"tools": tools})))
 }
@@ -764,7 +767,7 @@ async fn mcp(
                 .and_then(|v| v.to_str().ok());
             let policy = member_policy(&headers, &state, false, None).await?;
             let registry = state.registry.read().await;
-            let mut tools: Vec<Value> = registry.list_for(tenant).into_iter().filter(|tool| policy.as_ref().is_none_or(|p| matches!(p.role.as_str(), "owner" | "admin") || p.tool_ids.as_ref().is_none_or(|ids| ids.iter().any(|v| v == &tool.id))))
+            let mut tools: Vec<Value> = registry.list_for(tenant).into_iter().filter(|tool| member_sees_tool(policy.as_ref(), &tool.id))
                 .map(|tool| json!({"name":tool.id,"title":tool.name,"description":tool.description,"inputSchema":if tool.input_schema.is_object() { tool.input_schema.clone() } else { json!({"type":"object","properties":{"query":{"type":"object"},"body":{}}}) },"annotations":{"readOnlyHint":tool.method == "GET","destructiveHint":tool.method == "DELETE","openWorldHint":true},"_meta":{"provider":tool.provider,"category":tool.category,"price_micros":tool.price_micros}})).collect();
             // Plannotator-shaped artifact tools — native to conduit::artifact (kleis::kvlog backed),
             // NOT HTTP-backed. Exposed so any MCP client (codex, claude, pi, oh-my-pi) can publish/read
@@ -3013,7 +3016,15 @@ async fn main() {
         registry.set_credential(name, value);
     }
     let skills = load_json(&skills_path).expect("load skill catalog");
+    let ard = std::env::var("CONDUIT_ARD_ORIGIN").ok().map(|origin| {
+        ard::Publisher::parse(&origin).expect("CONDUIT_ARD_ORIGIN must be a public HTTPS origin with a domain name")
+    });
     let state = AppState {
+        ard,
+        ard_sources: Arc::new(
+            ard::sources(&std::env::var("CONDUIT_ARD_SOURCES").unwrap_or_else(|_| "[]".into()))
+                .expect("invalid CONDUIT_ARD_SOURCES"),
+        ),
         registry: Arc::new(RwLock::new(registry)),
         skills: Arc::new(RwLock::new(skills)),
         catalog_path,
@@ -3060,6 +3071,12 @@ async fn main() {
         .route("/v1/admin/credentials/probe", post(credential_probe))
         .route("/v1/admin/oauth/start", post(oauth_start))
         .route("/oauth/callback", get(oauth_callback))
+        .route("/.well-known/ard.json", get(ard::manifest))
+        .route("/v1/ard/sources/{domain}", get(ard::resolve))
+        .route(
+            "/v1/ard/search",
+            post(ard::search).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .route("/v1/catalog", get(catalog))
         .route("/v1/providers", get(providers))
         .route(

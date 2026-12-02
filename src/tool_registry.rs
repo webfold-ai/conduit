@@ -969,7 +969,8 @@ fn tenant_credential_key(tenant: &str, name: &str) -> String {
     format!("tenant:{tenant}:{name}")
 }
 
-fn encode_path_segment(value: &str) -> String {
+/// Percent-encode one opaque tool or path identifier.
+pub fn encode_path_segment(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
