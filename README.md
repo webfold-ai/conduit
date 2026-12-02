@@ -44,3 +44,26 @@ See `NOTICE`. `src/codemode.rs` is ported from `assimelha/cmcp` (MIT). `src/a2a.
 ## Security contact
 
 There is no `SECURITY.md` in this repository yet. Report vulnerabilities privately to the repository owners. Do not open a public issue.
+
+### ARD discovery
+
+Set `CONDUIT_ARD_ORIGIN` to the catalog's externally routed HTTPS origin. Agents can read
+`/.well-known/ard.json` anonymously, find the registry base URL in its entry and append
+`/search`. The manifest publishes only the registry. Search uses the existing service
+authentication, trusted tenant identity and membership policy of `/v1/catalog`.
+
+For example, post `{"query":{"text":"read report","filter":{"tags":["reports"]}},"pageSize":10}`
+to `/v1/ard/search`. Results describe visible registered HTTP tools and carry the governed
+catalog call URL. Search ranks keyword matches, accepts identifier, displayName, type,
+publisher, tags and capabilities filters, and returns a pageToken when more results exist.
+A discovery result grants no invocation rights.
+
+To resolve a partner's well-known manifest, configure `CONDUIT_ARD_SOURCES` as an array
+of objects with `origin` (HTTPS), `peer` (the operator-approved IP for TLS on port 443) and
+`tenant`. An authorized caller can then read `GET /v1/ard/sources/{domain}` in that tenant.
+A member with a tool allowlist also needs `ard:source:{domain}`. Conduit sends a fresh
+credential-free request to the pinned peer, verifies TLS for the configured domain, refuses
+redirects, and enforces a five-second deadline and 256 KiB limit. Returned entries are
+discovery metadata. Conduit does not register or execute remote tools automatically.
+Currently supported entry sources are well-known JSON manifests. HTML link discovery,
+in-page JSON-LD ingestion and attestation verification remain open.
