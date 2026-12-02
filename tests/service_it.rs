@@ -394,11 +394,40 @@ fn worktree_names_are_validated_and_calls_are_confined_to_the_configured_roots()
 /// Runs only where a real `wt` exists (`WT_BIN`, built by the box script from webfold-ai/worktrunk).
 #[test]
 fn a_real_wt_lists_creates_and_removes_a_worktree() {
-    let Ok(bin) = std::env::var("WT_BIN") else {
+    if std::env::var_os("WT_BIN").is_none() {
         eprintln!("WT_BIN not set: real-wt test skipped (the confinement test above still ran)");
         return;
+    }
+    use conduit::sessions::mcp::SessionsServer;
+    use conduit_mcp::Handler;
+    use telos_harness::{HarnessKey, HarnessStore, KeyedLogStore, compile, repo_identity};
+
+    // Scope the host identity and its keyed store to one process. Other service
+    // tests in this binary keep their own configuration.
+    let Some(root) = std::env::var_os("CONDUIT_TEST_WORKTREE_DIR") else {
+        let root = std::fs::canonicalize(scratch("realwt")).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_real_wt_lists_creates_and_removes_a_worktree",
+                "--nocapture",
+            ])
+            .env("CONDUIT_TEST_WORKTREE_DIR", &root)
+            .env("TELOS_TASK_ID", "service-worktree-test")
+            .env("TELOS_HARNESS_DIR", root.join("harness"))
+            .env("CONDUIT_WORKTREE_ROOTS", &root)
+            .env("HOME", &root)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
     };
-    let root = std::fs::canonicalize(scratch("realwt")).unwrap();
+    let root = PathBuf::from(root);
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -426,14 +455,34 @@ fn a_real_wt_lists_creates_and_removes_a_worktree() {
     std::fs::write(repo.join("a"), "a").unwrap();
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "init"]);
-    let wt = worktree::Worktrunk {
-        bin: bin.into(),
-        roots: vec![root.clone()],
-        timeout: std::time::Duration::from_secs(60),
-    };
-    let before = wt.list(repo.to_str().unwrap()).unwrap();
+    let mut server = SessionsServer::new(root.join("sessions"));
+    let repo_path = repo.to_str().unwrap();
+    let args = json!({"repo": repo_path, "branch":"feat/one"});
+    let before = server
+        .call("worktrees_list", json!({"repo": repo_path}))
+        .unwrap()
+        .structured
+        .unwrap();
     assert_eq!(before["items"].as_array().unwrap().len(), 1);
-    let after = wt.create(repo.to_str().unwrap(), "feat/one").unwrap();
+    assert!(server.call("worktree_create", args.clone()).is_err());
+    server.allow_worktree_write = true;
+    let denied = server.call("worktree_create", args.clone()).unwrap();
+    assert!(
+        denied.is_error
+            && denied.content[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("no-harness")
+    );
+    let key = HarnessKey::new(repo_identity(&repo), "service-worktree-test");
+    let harness = compile::generate(&key, &repo, "service worktree test", None, 1);
+    KeyedLogStore::default_store()
+        .put_harness(&key, &harness)
+        .unwrap();
+
+    let created = server.call("worktree_create", args.clone()).unwrap();
+    assert!(!created.is_error, "{:?}", created.content);
+    let after = created.structured.unwrap();
     let branches: Vec<&str> = after["items"]
         .as_array()
         .unwrap()
@@ -441,6 +490,8 @@ fn a_real_wt_lists_creates_and_removes_a_worktree() {
         .filter_map(|i| i["branch"].as_str())
         .collect();
     assert!(branches.contains(&"feat/one"), "{branches:?}");
-    let gone = wt.remove(repo.to_str().unwrap(), "feat/one").unwrap();
+    let removed = server.call("worktree_remove", args).unwrap();
+    assert!(!removed.is_error, "{:?}", removed.content);
+    let gone = removed.structured.unwrap();
     assert_eq!(gone["items"].as_array().unwrap().len(), 1);
 }
