@@ -400,7 +400,7 @@ fn a_real_wt_lists_creates_and_removes_a_worktree() {
     }
     use conduit::sessions::mcp::SessionsServer;
     use conduit_mcp::Handler;
-    use telos_harness::{HarnessKey, HarnessStore, KeyedLogStore, compile, repo_identity};
+    use telos_harness::{compile, repo_identity, HarnessKey, HarnessStore, KeyedLogStore};
 
     // Scope the host identity and its keyed store to one process. Other service
     // tests in this binary keep their own configuration.
