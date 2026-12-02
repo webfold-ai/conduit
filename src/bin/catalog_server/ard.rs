@@ -1,12 +1,11 @@
 //! ARD publication and search for the HTTP tools already registered in this catalog.
-use super::{authorized, member_policy, member_sees_tool, AppState, HttpTool};
-use axum::extract::{rejection::JsonRejection, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::Json;
+use super::{authorized, member_policy, member_sees_tool, HttpTool};
+use super::{http, CatalogReply, Json};
+use reqwest::StatusCode;
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use servelet_core::{Request, Response};
 use std::collections::BTreeMap;
 
 const CONTEXT: &str = "https://agenticresourcediscovery.org/context/v1";
@@ -69,7 +68,9 @@ impl Publisher {
 }
 
 fn response(status: StatusCode, body: Value) -> Response {
-    (status, [("cache-control", "private, no-store")], Json(body)).into_response()
+    (status, Json(body))
+        .into_response()
+        .with_header("cache-control", "private, no-store")
 }
 
 fn failure(status: StatusCode, code: &str, message: &str) -> Response {
@@ -84,7 +85,8 @@ fn unavailable() -> Response {
     )
 }
 
-pub(super) async fn manifest(State(state): State<AppState>) -> Response {
+pub(super) async fn manifest(req: Request) -> Response {
+    let state = http::state(&req);
     match &state.ard {
         Some(publisher) => Json(publisher.manifest()).into_response(),
         None => unavailable(),
@@ -220,11 +222,9 @@ impl Search {
     }
 }
 
-pub(super) async fn search(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    request: Result<Json<Search>, JsonRejection>,
-) -> Response {
+pub(super) async fn search(req: Request) -> Response {
+    let state = http::state(&req);
+    let headers = &req.headers;
     if !authorized(&headers, &state.service_token) {
         return failure(
             StatusCode::UNAUTHORIZED,
@@ -239,15 +239,9 @@ pub(super) async fn search(
     let Some(publisher) = &state.ard else {
         return unavailable();
     };
-    let request = match request {
-        Ok(Json(request)) => request,
-        Err(e) => {
-            return failure(
-                e.status(),
-                "INVALID_ARGUMENT",
-                "Expected an ARD search request",
-            )
-        }
+    let request = match http::json::<Search>(&req, 16 * 1024) {
+        Ok(request) => request,
+        Err(e) => return failure(e.0, "INVALID_ARGUMENT", "Expected an ARD search request"),
     };
     let tenant = headers
         .get("x-ptyktos-tenant")
@@ -403,11 +397,13 @@ fn validate_manifest(domain: &str, manifest: Value) -> Result<Value, &'static st
     Ok(json!({"entries": entries}))
 }
 
-pub(super) async fn resolve(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    axum::extract::Path(domain): axum::extract::Path<String>,
-) -> Response {
+pub(super) async fn resolve(req: Request) -> Response {
+    let state = http::state(&req);
+    let headers = &req.headers;
+    let domain = match http::param(&req, "domain") {
+        Ok(value) => value,
+        Err(err) => return err.into_response(),
+    };
     if !authorized(&headers, &state.service_token) {
         return failure(
             StatusCode::UNAUTHORIZED,
