@@ -1,21 +1,20 @@
 #[path = "catalog_server/ard.rs"]
 mod ard;
 
-use axum::extract::{Path, Query, State};
-use axum::handler::Handler;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::sse::{Event, Sse};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
-use axum::{Json, Router};
+#[path = "catalog_server/http.rs"]
+mod http;
+
 use conduit::tool_registry::{HttpTool, PiiEgress, RegistryError, ToolCallReceipt, ToolRegistry};
-use futures_util::stream;
+use http::Routes;
+use http::{CatalogReply, Json};
+use reqwest::StatusCode;
 use ring::{
     aead,
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use servelet_core::{HeaderMap, Method, Request, Response};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{
@@ -191,11 +190,10 @@ async fn api_guru_index() -> Result<Value, (StatusCode, Json<Value>)> {
     })
 }
 
-async fn api_guru_search(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<ApiGuruSearch>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn api_guru_search(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let query: ApiGuruSearch = http::query(&req)?;
+    let headers = req.headers;
     // This is a public-source directory; admin auth is still required so catalogue operators
     // control which upstream inventory is exposed to their tenants.
     if !authorized(&headers, &state.admin_token) {
@@ -234,11 +232,10 @@ async fn api_guru_search(
     ))
 }
 
-async fn api_guru_import(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<ApiGuruImport>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn api_guru_import(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let input: ApiGuruImport = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -322,10 +319,10 @@ async fn api_guru_import(
         .map(|c| if c == '.' || c == ':' { '_' } else { c })
         .collect::<String>();
     let forwarded_headers = headers;
-    openapi_import(
-        State(state),
+    import_openapi(
+        state,
         forwarded_headers,
-        Json(OpenApiImport {
+        OpenApiImport {
             provider,
             category: input.category,
             tenant_id: input.tenant_id,
@@ -333,7 +330,7 @@ async fn api_guru_import(
             credential: input.credential,
             additional_credentials: input.additional_credentials,
             spec: Some(spec),
-        }),
+        },
     )
     .await
 }
@@ -414,8 +411,12 @@ struct MemberPolicy {
 }
 
 fn member_sees_tool(policy: Option<&MemberPolicy>, id: &str) -> bool {
-    policy.is_none_or(|p| matches!(p.role.as_str(), "owner" | "admin")
-        || p.tool_ids.as_ref().is_none_or(|ids| ids.iter().any(|v| v == id)))
+    policy.is_none_or(|p| {
+        matches!(p.role.as_str(), "owner" | "admin")
+            || p.tool_ids
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|v| v == id))
+    })
 }
 
 fn membership_key(tenant: &str, member: &str) -> String {
@@ -546,11 +547,10 @@ fn has_oauth(tool: &HttpTool) -> bool {
         .any(|b| b.injector == "oauth")
 }
 
-async fn catalog(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<SearchQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn catalog(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let q: SearchQuery = http::query(&req)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -576,10 +576,9 @@ async fn catalog(
     Ok(Json(json!({"tools": tools})))
 }
 
-async fn providers(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn providers(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -610,11 +609,10 @@ async fn providers(
     Ok(Json(json!({"providers":providers})))
 }
 
-async fn tool_get(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn tool_get(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let id = http::param(&req, "id")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -629,12 +627,11 @@ async fn tool_get(
     }
 }
 
-async fn tool_call(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(args): Json<Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn tool_call(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let id = http::param(&req, "id")?;
+    let args: Value = http::json(&req, http::LARGE_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -698,11 +695,10 @@ async fn tool_call(
     }
 }
 
-async fn mcp(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<Value>,
-) -> Result<Response, (StatusCode, Json<Value>)> {
+async fn mcp(req: Request) -> Result<Response, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let request: Value = http::json(&req, http::LARGE_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -753,10 +749,9 @@ async fn mcp(
                 },
             );
             let mut response = Json(json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"conduit-catalog","version":env!("CARGO_PKG_VERSION")}}})).into_response();
-            response.headers_mut().insert(
-                "mcp-session-id",
-                session_id.parse().expect("hex session id is valid header"),
-            );
+            response
+                .headers_mut()
+                .insert("mcp-session-id", session_id.as_str());
             Ok(response)
         }
         "notifications/initialized" => Ok(StatusCode::ACCEPTED.into_response()),
@@ -986,10 +981,9 @@ async fn publish_mcp_event(state: &AppState, session_id: &str, value: &Value) {
     }
 }
 
-async fn mcp_stream(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Response, (StatusCode, Json<Value>)> {
+async fn mcp_stream(req: Request) -> Result<Response, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1003,10 +997,12 @@ async fn mcp_stream(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    let events = stream::unfold((session, cursor), |(session, cursor)| async move {
+    let (send, receive) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let mut cursor = cursor;
         loop {
             if session.closed.load(Ordering::Relaxed) {
-                return None;
+                break;
             }
             session
                 .last_activity_unix
@@ -1019,26 +1015,37 @@ async fn mcp_stream(
                 .find(|(id, _)| *id > cursor)
                 .cloned();
             if let Some((id, data)) = next {
-                return Some((
-                    Ok::<Event, std::convert::Infallible>(
-                        Event::default().id(id.to_string()).data(data),
-                    ),
-                    (session, id),
-                ));
+                let mut frame = format!("id: {id}\n");
+                for line in data.lines() {
+                    frame.push_str("data: ");
+                    frame.push_str(line);
+                    frame.push('\n');
+                }
+                frame.push('\n');
+                if send.send(Ok(frame.into_bytes())).await.is_err() {
+                    break;
+                }
+                cursor = id;
+                continue;
             }
             tokio::select! {
+                _ = send.closed() => break,
                 _ = session.notify.notified() => {},
                 _ = tokio::time::sleep(std::time::Duration::from_secs(20)) => {},
             }
         }
     });
-    Ok(Sse::new(events).into_response())
+    Ok(servelet_h1::streaming(
+        Response::ok(Vec::new())
+            .with_header("content-type", "text/event-stream")
+            .with_header("cache-control", "no-cache"),
+        receive,
+    ))
 }
 
-async fn mcp_close(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<StatusCode, (StatusCode, Json<Value>)> {
+async fn mcp_close(req: Request) -> Result<StatusCode, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1053,11 +1060,10 @@ async fn mcp_close(
     Ok(StatusCode::OK)
 }
 
-async fn catalog_import(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<CatalogImport>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn catalog_import(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let input: CatalogImport = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1089,11 +1095,10 @@ async fn catalog_import(
     ))
 }
 
-async fn bundle_register(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<BundleInput>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn bundle_register(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let input: BundleInput = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1252,10 +1257,17 @@ async fn bundle_register(
     ))
 }
 
-async fn openapi_import(
-    State(state): State<AppState>,
+async fn openapi_import(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let input: OpenApiImport = http::json(&req, http::LARGE_BODY)?;
+    let headers = req.headers;
+    import_openapi(state, headers, input).await
+}
+
+async fn import_openapi(
+    state: AppState,
     headers: HeaderMap,
-    Json(input): Json<OpenApiImport>,
+    input: OpenApiImport,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
@@ -1523,11 +1535,10 @@ async fn openapi_import(
     ))
 }
 
-async fn membership_set(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(policy): Json<MemberPolicy>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn membership_set(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let policy: MemberPolicy = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1551,11 +1562,11 @@ async fn membership_set(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn membership_remove(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((tenant, member)): Path<(String, String)>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn membership_remove(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let tenant = http::param(&req, "tenant")?;
+    let member = http::param(&req, "member")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1568,11 +1579,10 @@ async fn membership_remove(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn cli_register(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(tool): Json<CliTool>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn cli_register(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let tool: CliTool = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1613,11 +1623,10 @@ async fn cli_register(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn cli_remove(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn cli_remove(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let id = http::param(&req, "id")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1630,10 +1639,9 @@ async fn cli_remove(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn cli_list(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn cli_list(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1670,12 +1678,11 @@ async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(
     (kept, truncated)
 }
 
-async fn cli_run(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(input): Json<CliRunInput>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn cli_run(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let id = http::param(&req, "id")?;
+    let input: CliRunInput = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1836,10 +1843,9 @@ async fn cli_run(
     Ok(Json(json!({"run":receipt})))
 }
 
-async fn cli_runs(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn cli_runs(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1847,11 +1853,10 @@ async fn cli_runs(
     Ok(Json(json!({"runs":*runs})))
 }
 
-async fn tool_register(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(tool): Json<HttpTool>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn tool_register(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let tool: HttpTool = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1868,11 +1873,10 @@ async fn tool_register(
     Ok(Json(json!({"ok": true})))
 }
 
-async fn tool_remove(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn tool_remove(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let id = http::param(&req, "id")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1885,11 +1889,10 @@ async fn tool_remove(
     Ok(Json(json!({"ok": true})))
 }
 
-async fn list_skills(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(q): Query<SearchQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn list_skills(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let q: SearchQuery = http::query(&req)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1917,11 +1920,10 @@ async fn list_skills(
     Ok(Json(json!({"skills": items})))
 }
 
-async fn skill_get(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(name): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn skill_get(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let name = http::param(&req, "name")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.service_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1940,11 +1942,10 @@ async fn skill_get(
     }
 }
 
-async fn skill_register(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(skill): Json<SkillDocument>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn skill_register(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let skill: SkillDocument = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1967,11 +1968,10 @@ async fn skill_register(
     Ok(Json(json!({"ok": true})))
 }
 
-async fn skill_remove(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(name): Path<String>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn skill_remove(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let name = http::param(&req, "name")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -1984,12 +1984,12 @@ async fn skill_remove(
     Ok(Json(json!({"ok": true})))
 }
 
-async fn credential_set(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((tenant, name)): Path<(String, String)>,
-    Json(input): Json<CredentialInput>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn credential_set(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let tenant = http::param(&req, "tenant")?;
+    let name = http::param(&req, "name")?;
+    let input: CredentialInput = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2016,11 +2016,10 @@ async fn credential_set(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn oauth_start(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<OAuthStartInput>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn oauth_start(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let input: OAuthStartInput = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2173,11 +2172,10 @@ async fn oauth_start(
     ))
 }
 
-async fn oauth_callback(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<OAuthCallbackQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn oauth_callback(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let query: OAuthCallbackQuery = http::query(&req)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2393,11 +2391,11 @@ fn base64url_no_pad(bytes: &[u8]) -> String {
     out
 }
 
-async fn credential_remove(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((tenant, name)): Path<(String, String)>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn credential_remove(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let tenant = http::param(&req, "tenant")?;
+    let name = http::param(&req, "name")?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2421,7 +2419,8 @@ async fn credential_remove(
     Ok(Json(json!({"ok":true})))
 }
 
-async fn health(State(state): State<AppState>) -> Json<Value> {
+async fn health(req: Request) -> Json<Value> {
+    let state = http::state(&req);
     let tools = state.registry.read().await.definitions().len();
     let skills = state.skills.read().await.len();
     Json(
@@ -2429,10 +2428,9 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     )
 }
 
-async fn metrics(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn metrics(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2445,10 +2443,9 @@ async fn metrics(
     ))
 }
 
-async fn call_history(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn call_history(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2456,10 +2453,9 @@ async fn call_history(
     Ok(Json(json!({"calls":*audits})))
 }
 
-async fn credential_health(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn credential_health(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -2514,11 +2510,10 @@ async fn credential_health(
 /// Run an explicit, body-suppressed health check against a read-only GET tool.
 /// This can make an upstream request (and may incur provider charges), so it is
 /// deliberately admin-only and never probes POST/PUT/PATCH/DELETE operations.
-async fn credential_probe(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(input): Json<CredentialProbeInput>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn credential_probe(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let state = http::state(&req);
+    let input: CredentialProbeInput = http::json(&req, http::DEFAULT_BODY)?;
+    let headers = req.headers;
     if !authorized(&headers, &state.admin_token) {
         return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
     }
@@ -3017,7 +3012,8 @@ async fn main() {
     }
     let skills = load_json(&skills_path).expect("load skill catalog");
     let ard = std::env::var("CONDUIT_ARD_ORIGIN").ok().map(|origin| {
-        ard::Publisher::parse(&origin).expect("CONDUIT_ARD_ORIGIN must be a public HTTPS origin with a domain name")
+        ard::Publisher::parse(&origin)
+            .expect("CONDUIT_ARD_ORIGIN must be a public HTTPS origin with a domain name")
     });
     let state = AppState {
         ard,
@@ -3063,90 +3059,126 @@ async fn main() {
     ) {
         tokio::spawn(report_heartbeat(api, token, state.clone()));
     }
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/metrics", get(metrics))
-        .route("/v1/admin/calls", get(call_history))
-        .route("/v1/admin/credentials/health", get(credential_health))
-        .route("/v1/admin/credentials/probe", post(credential_probe))
-        .route("/v1/admin/oauth/start", post(oauth_start))
-        .route("/oauth/callback", get(oauth_callback))
-        .route("/.well-known/ard.json", get(ard::manifest))
-        .route("/v1/ard/sources/{domain}", get(ard::resolve))
+    let app = Routes::new()
+        .route(Method::GET, "/health", health)
+        .route(Method::GET, "/metrics", metrics)
+        .route(Method::GET, "/v1/admin/calls", call_history)
         .route(
-            "/v1/ard/search",
-            post(ard::search).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+            Method::GET,
+            "/v1/admin/credentials/health",
+            credential_health,
         )
-        .route("/v1/catalog", get(catalog))
-        .route("/v1/providers", get(providers))
         .route(
-            "/mcp",
-            get(mcp_stream)
-                .post(mcp.layer(axum::extract::DefaultBodyLimit::max(48 * 1024 * 1024)))
-                .delete(mcp_close),
+            Method::POST,
+            "/v1/admin/credentials/probe",
+            credential_probe,
         )
-        .route("/v1/catalog/{id}", get(tool_get))
+        .route(Method::POST, "/v1/admin/oauth/start", oauth_start)
+        .route(Method::GET, "/oauth/callback", oauth_callback)
+        .route(Method::GET, "/.well-known/ard.json", ard::manifest)
+        .route(Method::GET, "/v1/ard/sources/:domain", ard::resolve)
+        .route(Method::POST, "/v1/ard/search", ard::search)
+        .route(Method::GET, "/v1/catalog", catalog)
+        .route(Method::GET, "/v1/providers", providers)
+        .route(Method::GET, "/mcp", mcp_stream)
+        .route(Method::POST, "/mcp", mcp)
+        .route(Method::DELETE, "/mcp", mcp_close)
+        .route(Method::GET, "/v1/catalog/:id", tool_get)
+        .route(Method::POST, "/v1/catalog/:id/call", tool_call)
+        .route(Method::POST, "/v1/admin/catalog", tool_register)
+        .route(Method::POST, "/v1/admin/catalog/import", catalog_import)
         .route(
-            "/v1/catalog/{id}/call",
-            post(tool_call).layer(axum::extract::DefaultBodyLimit::max(48 * 1024 * 1024)),
+            Method::GET,
+            "/v1/admin/catalog/sources/apis-guru",
+            api_guru_search,
         )
-        .route("/v1/admin/catalog", post(tool_register))
-        .route("/v1/admin/catalog/import", post(catalog_import))
-        .route("/v1/admin/catalog/sources/apis-guru", get(api_guru_search))
         .route(
+            Method::POST,
             "/v1/admin/catalog/sources/apis-guru/import",
-            post(api_guru_import),
+            api_guru_import,
+        )
+        .route(Method::POST, "/v1/admin/catalog/openapi", openapi_import)
+        .route(Method::POST, "/v1/admin/bundles", bundle_register)
+        .route(Method::DELETE, "/v1/admin/catalog/:id", tool_remove)
+        .route(Method::POST, "/v1/admin/memberships", membership_set)
+        .route(
+            Method::DELETE,
+            "/v1/admin/memberships/:tenant/:member",
+            membership_remove,
+        )
+        .route(Method::GET, "/v1/cli", cli_list)
+        .route(Method::POST, "/v1/cli/:id/run", cli_run)
+        .route(Method::POST, "/v1/admin/cli", cli_register)
+        .route(Method::DELETE, "/v1/admin/cli/:id", cli_remove)
+        .route(Method::GET, "/v1/admin/runs", cli_runs)
+        .route(
+            Method::POST,
+            "/v1/admin/credentials/:tenant/:name",
+            credential_set,
         )
         .route(
-            "/v1/admin/catalog/openapi",
-            post(openapi_import).layer(axum::extract::DefaultBodyLimit::max(48 * 1024 * 1024)),
+            Method::DELETE,
+            "/v1/admin/credentials/:tenant/:name",
+            credential_remove,
         )
-        .route("/v1/admin/bundles", post(bundle_register))
-        .route("/v1/admin/catalog/{id}", delete(tool_remove))
-        .route("/v1/admin/memberships", post(membership_set))
+        .route(Method::GET, "/v1/skills", list_skills)
+        .route(Method::POST, "/v1/skills", skill_register)
+        .route(Method::GET, "/v1/skills/:name", skill_get)
+        .route(Method::DELETE, "/v1/skills/:name", skill_remove)
+        .route(Method::POST, "/v1/hcom/events", hcom_append)
+        .route(Method::GET, "/v1/hcom/events", hcom_read)
         .route(
-            "/v1/admin/memberships/{tenant}/{member}",
-            delete(membership_remove),
+            Method::GET,
+            "/v1/artifacts/capabilities",
+            artifact_capabilities,
         )
-        .route("/v1/cli", get(cli_list))
-        .route("/v1/cli/{id}/run", post(cli_run))
-        .route("/v1/admin/cli", post(cli_register))
-        .route("/v1/admin/cli/{id}", delete(cli_remove))
-        .route("/v1/admin/runs", get(cli_runs))
         .route(
-            "/v1/admin/credentials/{tenant}/{name}",
-            post(credential_set).delete(credential_remove),
-        )
-        .route("/v1/skills", get(list_skills).post(skill_register))
-        .route("/v1/skills/{name}", get(skill_get).delete(skill_remove))
-        // The coordination bus: append an event, read it back
-        .route("/v1/hcom/events", post(hcom_append).get(hcom_read))
-        // Artifact server (Plannotator-compatible) - backed by conduit::artifact
-        .route("/v1/artifacts/capabilities", get(artifact_capabilities))
-        .route(
+            Method::GET,
             "/v1/artifacts/projects",
-            get(artifact_list_projects).post(artifact_create_project),
+            artifact_list_projects,
         )
         .route(
-            "/v1/artifacts/projects/{id}",
-            get(artifact_get_project).delete(artifact_archive_project),
-        )
-        .route("/v1/artifacts/projects/{id}/artifacts", get(artifact_list))
-        .route("/v1/artifacts/{id}", get(artifact_get))
-        .route("/v1/artifacts/{id}/raw", get(artifact_raw))
-        .route("/v1/artifacts/{id}/versions", get(artifact_versions))
-        .route(
-            "/v1/artifacts/{id}/versions/{v}/raw",
-            get(artifact_version_raw),
-        )
-        .route("/v1/artifacts/uploads", post(artifact_create_upload))
-        .route(
-            "/v1/artifacts/uploads/{id}/bytes/{index}",
-            post(artifact_upload_bytes),
+            Method::POST,
+            "/v1/artifacts/projects",
+            artifact_create_project,
         )
         .route(
-            "/v1/artifacts/uploads/{id}/commit",
-            post(artifact_commit_upload),
+            Method::GET,
+            "/v1/artifacts/projects/:id",
+            artifact_get_project,
+        )
+        .route(
+            Method::DELETE,
+            "/v1/artifacts/projects/:id",
+            artifact_archive_project,
+        )
+        .route(
+            Method::GET,
+            "/v1/artifacts/projects/:id/artifacts",
+            artifact_list,
+        )
+        .route(Method::GET, "/v1/artifacts/:id", artifact_get)
+        .route(Method::GET, "/v1/artifacts/:id/raw", artifact_raw)
+        .route(Method::GET, "/v1/artifacts/:id/versions", artifact_versions)
+        .route(
+            Method::GET,
+            "/v1/artifacts/:id/versions/:v/raw",
+            artifact_version_raw,
+        )
+        .route(
+            Method::POST,
+            "/v1/artifacts/uploads",
+            artifact_create_upload,
+        )
+        .route(
+            Method::POST,
+            "/v1/artifacts/uploads/:id/bytes/:index",
+            artifact_upload_bytes,
+        )
+        .route(
+            Method::POST,
+            "/v1/artifacts/uploads/:id/commit",
+            artifact_commit_upload,
         )
         .with_state(state);
     let addr = std::env::var("CONDUIT_BIND").unwrap_or_else(|_| "127.0.0.1:8181".into());
@@ -3158,7 +3190,7 @@ async fn main() {
     // long-lived): on SIGINT/SIGTERM the server is dropped. The driver is then
     // stopped between passes, so an in-flight outbox pass is not cut short.
     tokio::select! {
-        r = axum::serve(listener, app) => r.expect("Conduit catalog server failed"),
+        r = http::serve(listener, app) => r.expect("Conduit catalog server failed"),
         () = shutdown_signal() => eprintln!("Conduit catalog shutting down"),
     }
     // Wait for an in-flight outbox pass (bounded by the shutdown grace) before
@@ -3188,23 +3220,32 @@ async fn main() {
         body: String,
     }
 
-    async fn hcom_append(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Json(ev): Json<HcomAppend>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn hcom_append(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let ev: HcomAppend = http::json(&req, http::DEFAULT_BODY)?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
-        for (name, v) in [("session_id", &ev.session_id), ("agent_id", &ev.agent_id), ("kind", &ev.kind)] {
+        for (name, v) in [
+            ("session_id", &ev.session_id),
+            ("agent_id", &ev.agent_id),
+            ("kind", &ev.kind),
+        ] {
             if v.trim().is_empty() {
-                return Err(error(StatusCode::BAD_REQUEST, format!("`{name}` cannot be empty")));
+                return Err(error(
+                    StatusCode::BAD_REQUEST,
+                    format!("`{name}` cannot be empty"),
+                ));
             }
         }
         if ev.body.len() > HCOM_MAX_BODY_BYTES {
             return Err(error(
                 StatusCode::PAYLOAD_TOO_LARGE,
-                format!("`body` is {} bytes; the limit is {HCOM_MAX_BODY_BYTES}", ev.body.len()),
+                format!(
+                    "`body` is {} bytes; the limit is {HCOM_MAX_BODY_BYTES}",
+                    ev.body.len()
+                ),
             ));
         }
         // The lake takes a lock and writes a file: keep it off the async workers.
@@ -3213,8 +3254,18 @@ async fn main() {
             conduit::hcom::hcom_events_since(usize::MAX).map(|(_, next)| next)
         })
         .await
-        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom append task failed: {e}")))?
-        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom append failed: {e}")))?;
+        .map_err(|e| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("hcom append task failed: {e}"),
+            )
+        })?
+        .map_err(|e| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("hcom append failed: {e}"),
+            )
+        })?;
         Ok(Json(json!({"appended": true, "next": next})))
     }
 
@@ -3228,21 +3279,31 @@ async fn main() {
         limit: Option<usize>,
     }
 
-    async fn hcom_read(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Query(q): Query<HcomRead>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn hcom_read(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let q: HcomRead = http::query(&req)?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
         let limit = q.limit.unwrap_or(100).clamp(1, HCOM_MAX_LIMIT);
         let from = q.after.unwrap_or(0);
         let tail = q.after.is_none();
-        let (events, next) = tokio::task::spawn_blocking(move || conduit::hcom::hcom_events_since(from))
-            .await
-            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom read task failed: {e}")))?
-            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, format!("hcom read failed: {e}")))?;
+        let (events, next) =
+            tokio::task::spawn_blocking(move || conduit::hcom::hcom_events_since(from))
+                .await
+                .map_err(|e| {
+                    error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("hcom read task failed: {e}"),
+                    )
+                })?
+                .map_err(|e| {
+                    error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("hcom read failed: {e}"),
+                    )
+                })?;
         let mut rows: Vec<Value> = events
             .into_iter()
             .enumerate()
@@ -3262,14 +3323,15 @@ async fn main() {
         let resume = if tail || rows.len() < limit {
             next
         } else {
-            rows.last().and_then(|r| r["position"].as_u64()).map_or(next, |p| p as usize + 1)
+            rows.last()
+                .and_then(|r| r["position"].as_u64())
+                .map_or(next, |p| p as usize + 1)
         };
         Ok(Json(json!({"events": rows, "next": resume})))
     }
 
-    async fn artifact_capabilities(
-        headers: HeaderMap,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn artifact_capabilities(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let headers = req.headers;
         let _ = headers;
         Ok(Json(json!({
             "capabilities": ["projects", "staged_uploads", "immutable_versions", "comments", "review_html", "raw_download"],
@@ -3281,16 +3343,17 @@ async fn main() {
         })))
     }
 
-    async fn artifact_list_projects() -> Json<Value> {
+    async fn artifact_list_projects(_req: Request) -> Json<Value> {
         let s = conduit::artifact::project_list_json();
         Json(serde_json::from_str(&s).unwrap_or(json!({"raw": s})))
     }
 
     async fn artifact_create_project(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Json(body): Json<Value>,
+        req: Request,
     ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let body: Value = http::json(&req, http::DEFAULT_BODY)?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3300,11 +3363,10 @@ async fn main() {
         }
     }
 
-    async fn artifact_get_project(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path(id): Path<String>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn artifact_get_project(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3316,10 +3378,11 @@ async fn main() {
     }
 
     async fn artifact_archive_project(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path(id): Path<String>,
+        req: Request,
     ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3330,11 +3393,10 @@ async fn main() {
         }
     }
 
-    async fn artifact_list(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path(id): Path<String>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn artifact_list(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3345,11 +3407,10 @@ async fn main() {
         }
     }
 
-    async fn artifact_get(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path(id): Path<String>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn artifact_get(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3360,11 +3421,10 @@ async fn main() {
         }
     }
 
-    async fn artifact_raw(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path(id): Path<String>,
-    ) -> Result<Response, (StatusCode, Json<Value>)> {
+    async fn artifact_raw(req: Request) -> Result<Response, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3373,20 +3433,17 @@ async fn main() {
             Ok(s) => {
                 let v: Value = serde_json::from_str(&s).unwrap_or_default();
                 let content = v.get("content").and_then(Value::as_str).unwrap_or("");
-                Ok(Response::builder()
-                    .header("content-type", "application/octet-stream")
-                    .body(axum::body::Body::from(content.to_string()))
-                    .unwrap())
+                Ok(Response::ok(content.as_bytes().to_vec())
+                    .with_header("content-type", "application/octet-stream"))
             }
             Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
         }
     }
 
-    async fn artifact_versions(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path(id): Path<String>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn artifact_versions(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3397,11 +3454,11 @@ async fn main() {
         }
     }
 
-    async fn artifact_version_raw(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path((id, v)): Path<(String, String)>,
-    ) -> Result<Response, (StatusCode, Json<Value>)> {
+    async fn artifact_version_raw(req: Request) -> Result<Response, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let v = http::param(&req, "v")?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3410,20 +3467,19 @@ async fn main() {
             Ok(s) => {
                 let v: Value = serde_json::from_str(&s).unwrap_or_default();
                 let content = v.get("content").and_then(Value::as_str).unwrap_or("");
-                Ok(Response::builder()
-                    .header("content-type", "application/octet-stream")
-                    .body(axum::body::Body::from(content.to_string()))
-                    .unwrap())
+                Ok(Response::ok(content.as_bytes().to_vec())
+                    .with_header("content-type", "application/octet-stream"))
             }
             Err(e) => Err(error(StatusCode::NOT_FOUND, e)),
         }
     }
 
     async fn artifact_create_upload(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Json(body): Json<Value>,
+        req: Request,
     ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let body: Value = http::json(&req, http::DEFAULT_BODY)?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3433,12 +3489,15 @@ async fn main() {
         }
     }
 
-    async fn artifact_upload_bytes(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Path((id, index)): Path<(String, usize)>,
-        Json(body): Json<Value>,
-    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    async fn artifact_upload_bytes(req: Request) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let id = http::param(&req, "id")?;
+        let index = http::param(&req, "index")?;
+        let index: usize = index
+            .parse()
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid index"))?;
+        let body: Value = http::json(&req, http::DEFAULT_BODY)?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
@@ -3465,10 +3524,11 @@ async fn main() {
     }
 
     async fn artifact_commit_upload(
-        State(state): State<AppState>,
-        headers: HeaderMap,
-        Json(body): Json<Value>,
+        req: Request,
     ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let state = http::state(&req);
+        let body: Value = http::json(&req, http::DEFAULT_BODY)?;
+        let headers = req.headers;
         if !authorized(&headers, &state.service_token) {
             return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
